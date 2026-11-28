@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "draftgauge"
+version = "0.1.0"
+description = "Two gauges for academic manuscripts: literature-calibrated language profiling + deterministic DOCX presentation and provenance auditing."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "python-docx>=1.0.0",
+    "lxml>=4.9.0",
+]
+
+[project.optional-dependencies]
+pdf = [
+    "PyMuPDF>=1.23.0",
+]
+pdf-lite = [
+    "pypdf>=4.0.0",
+]
+dev = [
+    "pytest>=7.0.0",
+    "PyMuPDF>=1.23.0",
+]

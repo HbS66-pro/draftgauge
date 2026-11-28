@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Manuscript & corpus outputs (never commit user papers or PDFs)
+*.docx
+*.doc
+*.pdf
+*.bak
+*.tmp
+corpus/
+backup*/
+*_backup*/
+domain-profile.md
+report*.txt
+report*.json
+
+# Local privacy blocklist & release staging
+blocklist.local.txt
+.DS_Store
+Thumbs.db
