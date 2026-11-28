@@ -19,9 +19,9 @@ description: 中文学术论文的 Word (.docx) 呈现层与容器层工程体�
 
 1. **问目标与模板**：
    确认这是**期刊投稿手稿（默认 P1）**还是**学位论文（P2）**，以及是否有期刊/学校官方模板。
-2. **只读体检（不改文件）**：
+2. **只读体检（不改文件；脚本位于本技能目录 `<SKILL_DIR>/scripts/` 下）**：
    ```bash
-   python scripts/docx_audit.py manuscript.docx --out audit_report.txt
+   python <SKILL_DIR>/scripts/docx_audit.py manuscript.docx --out audit_report.txt
    ```
    一次产出 A–E（包结构、编码、符号、排版统一性、体例提示）+ F（容器元数据与见光死项）。可加 `--only format`、`--only provenance` 或 `--json`。
 3. **交作者确认改动范围**：
@@ -29,14 +29,14 @@ description: 中文学术论文的 Word (.docx) 呈现层与容器层工程体�
 4. **备份并安全修复（默认 dry-run，加 `--yes` 才写盘）**：
    ```bash
    # 示例 1：先 dry-run 预览编码规范化
-   python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_enc --fix-encoding
+   python <SKILL_DIR>/scripts/docx_fix.py manuscript.docx --backup-dir ./bak_enc --fix-encoding
 
    # 示例 2：确认无误后写盘（编码 + P1 正文/标题/图表题/页码）
-   python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_fmt \
+   python <SKILL_DIR>/scripts/docx_fix.py manuscript.docx --backup-dir ./bak_fmt \
        --preset p1 --fix-encoding --body --headings --captions --page-number --yes
 
    # 示例 3：容器层安全清理（删生成器自述、填真实作者、删模板缩略图）
-   python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
+   python <SKILL_DIR>/scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
        --fix-provenance --author "真实作者姓名" --yes
    ```
    每次写盘后脚本会自动做 **ECMA-376 `w:pPr`/`w:rPr` 元素顺序重排**，避免严格校验器报 Schema 错误。

@@ -27,22 +27,22 @@ description: 中文学术论文的领域语料校准、证据驱动起草与审�
 适用：刚开始写某一细分方向论文，或希望 AI 按本专业真实写法工作。完整细则见 `references/style-extraction.md`。
 
 1. **保姆级定位本地 PDF（不限文献管理器）**：
-   - 先询问用户参考论文 PDF 在哪；若不清楚，运行只读探测：
+   - 先询问用户参考论文 PDF 在哪；若不清楚，运行只读探测（脚本位于本技能目录 `<SKILL_DIR>/scripts/` 下，不依赖当前工作目录）：
      ```bash
-     python scripts/discover_pdfs.py --auto
+     python <SKILL_DIR>/scripts/discover_pdfs.py --auto
      ```
      自动覆盖当前工作区、Zotero、EndNote、NoteExpress、知网研学、Mendeley 及常见下载目录。
    - 若用户使用私有目录或软件内嵌库，引导用户提供目录路径，或从文献管理器批量导出同方向 10+ 篇 PDF 到一个本地文件夹。
 2. **目录体检与跨作者选样（必须不同作者/课题组）**：
    ```bash
-   python scripts/discover_pdfs.py <PDF目录> --select 10 --exclude-pattern "草稿|初稿|draft"
+   python <SKILL_DIR>/scripts/discover_pdfs.py <PDF目录> --select 10 --exclude-pattern "草稿|初稿|draft"
    ```
    - 精读样本建议 **8–12 篇（底线 ≥ 6 篇）**，且**同一第一作者/通讯作者/同一课题组最多占 1 篇**。若不足 6 位不同作者，提醒用户补充后再建画像。
    - 自动剔除纯扫描件，并务必排除用户自己的旧稿 PDF。
 3. **双轨提炼并落盘 `domain-profile.md`**：
    - **轨道 A（批扫硬惯例）**：对目录下全部有效 PDF 运行：
      ```bash
-     python scripts/corpus_stats.py <PDF目录> --exclude-pattern "草稿|初稿|draft"
+     python <SKILL_DIR>/scripts/corpus_stats.py <PDF目录> --exclude-pattern "草稿|初稿|draft"
      ```
      产出数值变化表述、引文挂载方式、符号与单位空格、常见章节骨架与限定词密度基线。
    - **轨道 B（跨作者精读求交集）**：按 `references/style-extraction.md` 对选出的 8–12 篇逐篇抽轻量特征卡，**仅将超过半数不同作者共现的做法升格为“学科共识”**，拒绝“语言严谨流畅”式空话，**严禁复用范文原句片段**。
