@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Regression tests for scripts/lint_draft.py (Markdown + DOCX inputs)."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LINT_SCRIPT = REPO_ROOT / "scripts" / "lint_draft.py"
+
+
+def run_cmd(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+
+
+def test_lint_markdown_rules_and_exemptions(tmp_path: Path):
+    profile = tmp_path / "domain-profile.md"
+    profile.write_text(
+        "# 示例画像\n- 样本构成：研究论文 30 篇 / 综述 4 篇\n- 数值变化：优先使用中文“由…降至…”\n",
+        encoding="utf-8",
+    )
+    draft = tmp_path / "sample_draft.md"
+    draft.write_text(
+        "# 1 引言\n\n"
+        "现有研究尚未系统考察多因素耦合条件，但已有报道给出了初步结果[1]。\n"
+        "本工作国内外首次提出该方案，可赋能行业高质量发展，并显著改善了整体性能。\n"
+        "研究表明该工艺具有潜力；碰撞行为研究表明机理清晰；另有研究表明[2]指标由 80% 升至 84%，即回收率提高了 4%，"
+        "而在优化组中回收率提高了 4 个百分点，转化率相对提高 5%，充填率 35%，电耗和成本分别下降 58% 和 32%。\n"
+        "张一等[3]指出能耗由 420→280 kW，同时采用 Φ25 mm 试件与 ⌀20 mm 对照，速度 12 min⁻¹。\n"
+        "化学反应 CaO + H2O → Ca(OH)2 不应误报为数值箭头；密度差是颗粒偏析的主要驱动力。\n"
+        "并非参数本身不足，而在于缺乏工况边界；对于工程应用来说值得注意。\n\n"
+        "| 工况 | 功率 | 回收率变化 |\n"
+        "|---|---|---|\n"
+        "| A | 400->300 kW | 产率降低 2.5% |\n\n"
+        "## 参考文献\n"
+        "[1] 张一. 首次测试文献[J]. 示例学报, 2025.\n",
+        encoding="utf-8",
+    )
+
+    out_md = tmp_path / "report.md"
+    res = run_cmd([
+        sys.executable, str(LINT_SCRIPT), str(draft),
+        "--profile", str(profile), "--json",
+    ])
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    f = data["findings"]
+    t = data["telemetry"]
+
+    # Reference section must be skipped
+    assert t["refs_skipped"] == 1
+    assert len(t["profile_hints"]) >= 2
+
+    # Numeric arrows: 420→280 and table 400->300, excluding CaO + H2O → Ca(OH)2
+    assert len(f["arrow_numeric"]) == 2
+    assert any(x["kind"] == "table" for x in f["arrow_numeric"])
+
+    # Pseudo-superscript and homoglyph diameter
+    assert len(f["encoding_symbols"]) == 1
+    assert "伪上下标" in f["encoding_symbols"][0]["match"]
+    assert "直径符号" in f["encoding_symbols"][0]["match"]
+
+    # Exclusive claims: "国内外首次" flagged, normal "尚未" NOT flagged, ref "首次" skipped
+    assert len(f["exclusive_claims"]) == 1
+    assert "首次" in f["exclusive_claims"][0]["match"]
+
+    # Buzzwords vs domain-exempt watch ("赋能" in buzzwords, "驱动" separated into term_exempt_watch)
+    assert any("赋能" in x["match"] for x in f["buzzwords"])
+    assert not any("驱动" in x["match"] for x in f["buzzwords"])
+    assert any("驱动" in x["match"] for x in f["term_exempt_watch"])
+
+    # Vague citation shells: first "研究表明" without [n] flagged, second with [2] exempted
+    assert len(f["vague_citations"]) == 1
+
+    # Percentage-point ambiguity: "提高了 4%" and table "降低 2.5%" flagged; "4 个百分点" and "相对提高 5%" exempted
+    assert len(f["pct_point_risk"]) == 2
+
+    # Unsupported degree adverb: "显著改善了整体性能" has no digits or citations
+    assert len(f["unsupported_degree"]) == 1
+
+    # Narrative citations tracked
+    assert t["cite_narrative"] == 1
+    assert t["cite_total"] == 3
+
+    # Guardrail D-level hints
+    assert len(f["guardrail_d_hints"]) >= 2
+
+    # Markdown report generation smoke test
+    res_md = run_cmd([
+        sys.executable, str(LINT_SCRIPT), str(draft),
+        "--profile", str(profile), "--out", str(out_md),
+    ])
+    assert res_md.returncode == 0, res_md.stderr
+    assert out_md.is_file() and "草稿只读体检报告" in out_md.read_text(encoding="utf-8")
+
+
+def test_lint_docx_skips_instrtext_and_refs(tmp_path: Path):
+    docx_path = tmp_path / "draft.docx"
+    doc = Document()
+
+    # Paragraph with a Zotero-like instrText containing buzzword/arrow that MUST be ignored
+    p = doc.add_paragraph()
+    r1 = p.add_run("李二等[1]指出在 Φ30 mm 条件下回收率提升了 3.2%。")
+    _ = r1
+    r_fld = p.add_run()
+    instr = OxmlElement("w:instrText")
+    instr.text = ' ADDIN ZOTERO_ITEM {"note":"首次 赋能 500→200"} '
+    r_fld._r.append(instr)
+
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "方案"
+    tbl.cell(0, 1).text = "能耗"
+    tbl.cell(1, 0).text = "对照"
+    tbl.cell(1, 1).text = "350→260 kW"
+
+    doc.add_paragraph("参 考 文 献")
+    doc.add_paragraph("[1] 李二. 首次验证研究[J]. 示例期刊, 2024.")
+    doc.save(str(docx_path))
+
+    res = run_cmd([sys.executable, str(LINT_SCRIPT), str(docx_path), "--json"])
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    f = data["findings"]
+    t = data["telemetry"]
+
+    assert t["refs_skipped"] == 1
+    assert t["cite_narrative"] == 1
+    # instrText content must NOT leak into findings
+    assert len(f["exclusive_claims"]) == 0
+    assert len(f["buzzwords"]) == 0
+    # Only table arrow 350→260 should be flagged
+    assert len(f["arrow_numeric"]) == 1
+    assert f["arrow_numeric"][0]["kind"] == "table"
+    # Percentage-point ambiguity in body paragraph
+    assert len(f["pct_point_risk"]) == 1

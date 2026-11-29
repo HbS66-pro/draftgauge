@@ -45,6 +45,9 @@ python scripts/discover_pdfs.py /path/to/papers --select 10 --exclude-pattern "�
 
 # 3. 对有效中文文献库批量统计学科硬惯例
 python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md
+
+# 4. 对初稿或修改稿做只读机械体检（支持 .md / .txt / .docx）
+python scripts/lint_draft.py draft.md --profile domain-profile.md --out lint_report.md
 ```
 
 ### 流程二：投稿前对 `.docx` 稿件做体检与安全修复
@@ -73,6 +76,7 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 |---|---|---|---|
 | `scripts/discover_pdfs.py` | 本地目录；Zotero sqlite 只读副本；EndNote / NoteExpress / 知网研学 / Mendeley 与下载目录 | 不改原文件（仅 `--out` 输出清单） | 定位本地 PDF，跳过扫描件与超长学位/教材，提醒排除自稿，按不同第一作者推荐精读样本 |
 | `scripts/corpus_stats.py` | 本地 PDF 目录或 `--file-list` 清单 | 不改原文件（仅 `--out` 输出报告） | 批量统计数值变化写法、引文挂载比例、直径/范围符号、单位空格、一级标题与限定词密度 |
+| `scripts/lint_draft.py` | `.md`、`.txt` 或 `.docx` 草稿（可选 `domain-profile.md`） | 不改原文件（仅 `--out` 输出报告） | 只读草稿体检：数值箭头、伪上下标/异体符、排他断言、百分点口径预警、黑话与虚假引用壳、叙事引用占比 |
 | `scripts/docx_audit.py` | 单个 `.docx` 或目录 | 不改原文件（仅 `--out` 输出报告） | 只读体检包结构、ECMA-376 顺序、编码符号、排版统一性、体例提示与 F1–F4 容器元数据 |
 | `scripts/docx_fix.py` | 目标 `.docx` | 写备份与 `fix_log.txt`；仅加 `--yes` 时改写目标 `.docx` | 伪上下标转真 `vertAlign`、同形异码归一化、P1/P2 排版统一、XML 顺序重排与事实级元数据清理 |
 | `skills/paper-language/` | `SKILL.md` 与 `references/` | 在用户论文目录生成 `domain-profile.md` | 编排跨作者语料提炼、Claim-Evidence Map 证据起草、审稿清单与实测禁令护栏 |
@@ -91,7 +95,7 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 - **域隔离**：编码扫描与替换跳过 `w:instrText`（兼容 Zotero、EndNote、NoteExpress 与 Word 原生域），不误报也不破坏域内元数据；`--refs` 补字体时会对域内可见文献文字一并处理。
 - **结构 run 保护**：拆分 run 处理上下标时保留 `w:tab`、`w:br`、`w:cr`、`w:sym`、`w:drawing`，绝不按“无 `w:t`”删空 run。
 - **ECMA-376 合规**：每次写盘后自动按 ECMA-376 Part 1 顺序稳定重排全部 XML 部件的 `w:pPr` 与 `w:rPr` 子元素。
-- **脚本接口**：`discover_pdfs.py`、`corpus_stats.py`、`docx_audit.py` 均支持 `--json` 与 `--out`。退出码约定：`0` 正常、`1` 输入或依赖错误、`2` 为 `docx_fix.py` 写后校验异常（直接用 `--backup-dir` 里的备份回滚）。
+- **脚本接口**：`discover_pdfs.py`、`corpus_stats.py`、`lint_draft.py`、`docx_audit.py` 均支持 `--json` 与 `--out`。退出码约定：`0` 正常、`1` 输入或依赖错误、`2` 为 `docx_fix.py` 写后校验异常（直接用 `--backup-dir` 里的备份回滚）。
 
 ### 刻意不做什么
 - **不做 AI 概率打分，不承诺“把 AI 率降到 X%”。**

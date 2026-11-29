@@ -45,6 +45,9 @@ python scripts/discover_pdfs.py /path/to/papers --select 10 --exclude-pattern "è
 
 # 3. Measure discipline-wide conventions on the valid corpus
 python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md
+
+# 4. Run deterministic read-only text lint on a draft (.md / .txt / .docx)
+python scripts/lint_draft.py draft.md --profile domain-profile.md --out lint_report.md
 ```
 
 ### Workflow 2: Audit and fix a `.docx` manuscript before submission
@@ -73,6 +76,7 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 |---|---|---|---|
 | `scripts/discover_pdfs.py` | Local directories; read-only copy of Zotero sqlite; EndNote, NoteExpress, CNKI E-Study, Mendeley, and Downloads paths | None (`--out` report only) | Locate reference PDFs, skip scans and oversized books, warn on self-drafts, and select a cross-author reading sample |
 | `scripts/corpus_stats.py` | Local PDF folder or `--file-list` JSON/TXT | None (`--out` report only) | Batch-measure arrow vs. prose numeric changes, citation integration, diameter/range symbols, unit spacing, headings, and hedge baseline |
+| `scripts/lint_draft.py` | `.md`, `.txt`, or `.docx` draft (+ optional `domain-profile.md`) | None (`--out` report only) | Read-only text linter for numeric arrows, pseudo-scripts/homoglyphs, exclusive claims, percentage-point ambiguity, buzzwords, vague citation shells, and narrative-citation share |
 | `scripts/docx_audit.py` | `.docx` file or directory | None (`--out` report only) | Read-only audit across package structure, ECMA-376 order, encoding, symbols, typography uniformity, layout conventions, and F1â€“F4 provenance |
 | `scripts/docx_fix.py` | `.docx` file | Pre-edit backup + `fix_log.txt`; target `.docx` only with `--yes` | Convert Unicode super/subscripts to Word `vertAlign`, normalize homoglyphs, unify P1/P2 typography, reorder OOXML elements, and perform truthful metadata cleanup |
 | `skills/paper-language/` | `SKILL.md` + `references/` | Project-local `domain-profile.md` (when invoked) | Agent workflow for cross-author style extraction, Claim-Evidence Map drafting, reviewer checklist, and falsified-rule guardrails |
@@ -91,7 +95,7 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 - **Field isolation**: Citation instructions (`w:instrText` from Zotero, EndNote, NoteExpress, or native Word fields) are skipped during encoding scans and fixes. Visible bibliography text inside fields is still font-normalized under `--refs`.
 - **Run preservation**: Splitting a run for `vertAlign` never drops sibling `w:tab`, `w:br`, `w:cr`, `w:sym`, or `w:drawing` tags.
 - **ECMA-376 compliance**: After saving, `docx_fix.py` stably reorders children of every `w:pPr` and `w:rPr` across all XML parts to satisfy ECMA-376 Part 1 sequences.
-- **Automation interface**: `discover_pdfs.py`, `corpus_stats.py`, and `docx_audit.py` all support `--json` and `--out`. Exit codes: `0` success, `1` input/dependency error, `2` post-write verification failure in `docx_fix.py` (restore from `--backup-dir`).
+- **Automation interface**: `discover_pdfs.py`, `corpus_stats.py`, `lint_draft.py`, and `docx_audit.py` all support `--json` and `--out`. Exit codes: `0` success, `1` input/dependency error, `2` post-write verification failure in `docx_fix.py` (restore from `--backup-dir`).
 
 ### Deliberate Non-Goals
 - **No AI-probability scoring or "lower AI rate" promises.** Classifiers are opaque and domain-dependent.
