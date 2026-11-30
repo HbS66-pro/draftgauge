@@ -99,6 +99,55 @@ def test_lint_markdown_rules_and_exemptions(tmp_path: Path):
     assert out_md.is_file() and "草稿只读体检报告" in out_md.read_text(encoding="utf-8")
 
 
+def test_lint_v030_prose_colon_slash_parens_meta_and_yi(tmp_path: Path):
+    draft = tmp_path / "v030_draft.md"
+    draft.write_text(
+        "# 2 机理讨论\n\n"
+        "（1. 某大学材料学院，示例市 100000；2. 某研究院工程中心，示例市 100000）\n"
+        "基金项目　示例自然科学基金（编号：20250001）；示例重点项目（编号：20260002）\n"
+        "摘要：本段以摘要开头，冒号应豁免。\n"
+        "注：本段为表注（含较长的实验背景补充说明信息也不应按正文压缩包括号误报），冒号应豁免。\n"
+        "综合前文可得以下结论：\n"
+        "（1）参数配比：本段为短标签，冒号应豁免。\n"
+        "在低速工况下存在耦合作用：颗粒受重力主导，采用二/三段及混合/偏析表述均应被检出，"
+        "但单耗 12 元/吨与 AG/SAG 流程不应误报。\n"
+        "仿真研究(DEM)结果（见表 1）表明工况（含小试滚筒直径一百五十毫米及六种次要测试转速档位）"
+        "与另一条件（干湿两态混合装填对比）构成压缩包句法。\n"
+        "本文在不与早期示范重复的新增案例中给出可落地的务实方向，该结果亦表明规律成立，亦显示趋势一致，亦测得相近数值。\n",
+        encoding="utf-8",
+    )
+
+    res = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--json"])
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    f = data["findings"]
+    t = data["telemetry"]
+
+    # Narrative colon: only the one inside "存在耦合作用：" should be flagged (meta/note/list-header/short-label exempted)
+    assert len(f["prose_colons"]) == 1
+    assert "耦合作用" in f["prose_colons"][0]["snippet"]
+
+    # CJK slashes: "二/三段" and "混合/偏析" flagged; "元/吨" and "AG/SAG" exempted
+    slash_matches = [x["match"] for x in f["cjk_slashes"]]
+    assert len(slash_matches) == 2
+    assert any("二/三" in m for m in slash_matches) and any("混合/偏析" in m for m in slash_matches)
+    assert not any("元/吨" in m or "AG/SAG" in m for m in slash_matches)
+
+    # Heavy parens: (DEM) and (见表 1) exempted, long + multi substantive parens flagged once
+    assert len(f["heavy_parens"]) == 1
+    assert "长括号" in f["heavy_parens"][0]["match"] and "2对内容括号" in f["heavy_parens"][0]["match"]
+
+    # Meta-writing leaks
+    meta_matches = [x["match"] for x in f["meta_writing"]]
+    assert any("务实方向" in m for m in meta_matches)
+    assert any("可落地" in m for m in meta_matches)
+    assert any("不与早期示范重复" in m for m in meta_matches)
+
+    # High-frequency "亦"
+    assert t["yi_count"] == 3 and t["yi_per_10k"] > 3.0
+    assert len(f["yi_occurrences"]) == 3
+
+
 def test_lint_docx_skips_instrtext_and_refs(tmp_path: Path):
     docx_path = tmp_path / "draft.docx"
     doc = Document()

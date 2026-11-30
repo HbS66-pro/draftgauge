@@ -63,6 +63,54 @@ HEADING_H1_RE = re.compile(r"^\s*([1-9])\s+([\u4e00-\u9fff]{2,14})\s*$")
 HEDGES = ["可能", "通常", "一般", "在一定程度上", "初步", "据报道", "推测"]
 DEGREE_WORDS = ["显著", "明显", "大幅", "极大", "重要", "关键"]
 
+# 6. Prose punctuation & archaic-adverb baselines (v0.3.0, aligned with lint_draft.py)
+REF_SPLIT_RE = re.compile(r"(?m)^\s*(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
+META_COLON_LINE_RE = re.compile(
+    r"^\s*(?:摘要|摘\s*要|关键词|关\s*键\s*词|中图分类号|文献标志码|文章编号|收稿日期|修回日期|"
+    r"基金项目|作者简介|第一作者|通讯作者|通信作者|引文格式|引用格式|注|说明|图\s*\d|表\s*\d|"
+    r"Abstract|Keywords|DOI|E-mail|Tel)(?:\s*[：:]|[\s\u3000]+)",
+    re.I,
+)
+LIST_COLON_FOLLOW_RE = re.compile(r"^[：:]\s*(?:$|[（(]?[1１一①]|[\-•])")
+CJK_SLASH_RE = re.compile(r"(?<![A-Za-z0-9:/\\])([\u4e00-\u9fff]{1,2})/([\u4e00-\u9fff]{1,2})(?![A-Za-z0-9/\\])")
+CJK_UNIT_NUMERATORS = ("元", "次", "吨", "件", "人", "个", "只", "台", "克", "毫克", "公斤", "千瓦", "度", "转", "米", "毫米", "升")
+CJK_UNIT_DENOMINATORS = ("吨", "天", "日", "年", "月", "时", "小时", "分", "分钟", "秒", "升", "克", "米", "台", "人", "次")
+
+
+def strip_references_tail(text: str) -> str:
+    m = REF_SPLIT_RE.search(text)
+    return text[: m.start()] if m else text
+
+
+def count_prose_colons(body_text: str) -> int:
+    total = 0
+    for ln in body_text.splitlines():
+        s = ln.strip()
+        if not s or "：" not in s:
+            continue
+        if META_COLON_LINE_RE.match(s):
+            continue
+        for m in re.finditer(r"：", s):
+            before = s[: m.start()].strip()
+            # Skip short field-label colons at line start (e.g. "通讯地址：", "单位：")
+            if len(before) <= 6 and not re.search(r"[，。；]", before):
+                continue
+            # Skip list-introducer colons immediately preceding "(1)" / end-of-line list header
+            if LIST_COLON_FOLLOW_RE.match(s[m.start() :]):
+                continue
+            total += 1
+    return total
+
+
+def count_cjk_slashes(body_text: str) -> int:
+    total = 0
+    for m in CJK_SLASH_RE.finditer(body_text):
+        left, right = m.group(1), m.group(2)
+        if left.endswith(CJK_UNIT_NUMERATORS) and right.startswith(CJK_UNIT_DENOMINATORS):
+            continue
+        total += 1
+    return total
+
 
 def load_pdf_backend():
     try:
@@ -125,6 +173,12 @@ def analyze_corpus(pdfs: list, backend_name: str, backend_mod, max_pages: int, m
         "h1_headings": Counter(),
         "hedges": Counter(),
         "degree_words": Counter(),
+        "prose_colon_docs": 0,
+        "prose_colon_hits": 0,
+        "cjk_slash_docs": 0,
+        "cjk_slash_hits": 0,
+        "yi_docs": 0,
+        "yi_hits": 0,
     }
 
     for p in pdfs:
@@ -198,6 +252,21 @@ def analyze_corpus(pdfs: list, backend_name: str, backend_mod, max_pages: int, m
         for w in DEGREE_WORDS:
             stats["degree_words"][w] += text.count(w)
 
+        # 6. Prose punctuation & archaic adverb baselines (exclude references tail)
+        body_no_refs = strip_references_tail(text)
+        pc_colons = count_prose_colons(body_no_refs)
+        if pc_colons:
+            stats["prose_colon_docs"] += 1
+            stats["prose_colon_hits"] += pc_colons
+        cs_hits = count_cjk_slashes(body_no_refs)
+        if cs_hits:
+            stats["cjk_slash_docs"] += 1
+            stats["cjk_slash_hits"] += cs_hits
+        yi_n = body_no_refs.count("亦")
+        if yi_n:
+            stats["yi_docs"] += 1
+            stats["yi_hits"] += yi_n
+
     # Convert Counters for serialization
     stats["diam_symbols"] = dict(stats["diam_symbols"].most_common())
     stats["h1_headings"] = dict(stats["h1_headings"].most_common(15))
@@ -265,8 +334,11 @@ def format_markdown(root: Path, s: dict) -> str:
         "",
         "## 5. 限定词与程度词基线（每万中文字）",
         "",
-        "- **限定词**：" + "｜".join(f"{w} {c / per10k:.2f}" for w, c in s["hedges"].items()),
-        "- **程度词**：" + "｜".join(f"{w} {c / per10k:.2f}" for w, c in s["degree_words"].items()),
+        f"- **限定词**：" + "｜".join(f"{w} {c / per10k:.2f}" for w, c in s["hedges"].items()),
+        f"- **程度词**：" + "｜".join(f"{w} {c / per10k:.2f}" for w, c in s["degree_words"].items()),
+        f"- **正文叙述冒号 `：`**（排除摘要/注/分条总起）：命中 {s['prose_colon_docs']} / {s['valid_papers']} 篇，合计 {s['prose_colon_hits']} 处（{s['prose_colon_hits'] / per10k:.2f} / 万字）",
+        f"- **汉字并列斜杠 `/`**（排除中文复合单位）：命中 {s['cjk_slash_docs']} / {s['valid_papers']} 篇，合计 {s['cjk_slash_hits']} 处（{s['cjk_slash_hits'] / per10k:.2f} / 万字）",
+        f"- **书面词 `亦`**：命中 {s['yi_docs']} / {s['valid_papers']} 篇，合计 {s['yi_hits']} 处（{s['yi_hits'] / per10k:.2f} / 万字）",
         "",
         "> 说明：以上为本地语料的**学科惯例统计**（非人机频率比），用于校准 `domain-profile.md` 中的写法取舍。",
     ])

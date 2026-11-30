@@ -75,8 +75,8 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 | 组件 | 读什么 | 改什么 | 职责 |
 |---|---|---|---|
 | `scripts/discover_pdfs.py` | 本地目录；Zotero sqlite 只读副本；EndNote / NoteExpress / 知网研学 / Mendeley 与下载目录 | 不改原文件（仅 `--out` 输出清单） | 定位本地 PDF，跳过扫描件与超长学位/教材，提醒排除自稿，按不同第一作者推荐精读样本 |
-| `scripts/corpus_stats.py` | 本地 PDF 目录或 `--file-list` 清单 | 不改原文件（仅 `--out` 输出报告） | 批量统计数值变化写法、引文挂载比例、直径/范围符号、单位空格、一级标题与限定词密度 |
-| `scripts/lint_draft.py` | `.md`、`.txt` 或 `.docx` 草稿（可选 `domain-profile.md`） | 不改原文件（仅 `--out` 输出报告） | 只读草稿体检：数值箭头、伪上下标/异体符、排他断言、百分点口径预警、黑话与虚假引用壳、叙事引用占比 |
+| `scripts/corpus_stats.py` | 本地 PDF 目录或 `--file-list` 清单 | 不改原文件（仅 `--out` 输出报告） | 批量统计数值变化写法、引文挂载比例、直径/范围符号、单位空格、正文冒号/汉字斜杠/`亦` 基线、一级标题与限定词密度 |
+| `scripts/lint_draft.py` | `.md`、`.txt` 或 `.docx` 草稿（可选 `domain-profile.md`） | 不改原文件（仅 `--out` 输出报告） | 只读草稿体检：数值箭头、伪上下标/异体符、排他断言、百分点口径预警、黑话/元写作泄漏、压缩包括号、汉字斜杠、叙述冒号、`亦` 频率与叙事引用占比 |
 | `scripts/docx_audit.py` | 单个 `.docx` 或目录 | 不改原文件（仅 `--out` 输出报告） | 只读体检包结构、ECMA-376 顺序、编码符号、排版统一性、体例提示与 F1–F4 容器元数据 |
 | `scripts/docx_fix.py` | 目标 `.docx` | 写备份与 `fix_log.txt`；仅加 `--yes` 时改写目标 `.docx` | 伪上下标转真 `vertAlign`、同形异码归一化、P1/P2 排版统一、XML 顺序重排与事实级元数据清理 |
 | `skills/paper-language/` | `SKILL.md` 与 `references/` | 在用户论文目录生成 `domain-profile.md` | 编排跨作者语料提炼、Claim-Evidence Map 证据起草、审稿清单与实测禁令护栏 |

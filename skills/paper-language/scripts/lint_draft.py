@@ -9,12 +9,15 @@ What it checks (mechanical, deterministic, locatable):
   1. Numeric-change arrow shorthand ("420→280" / "420->280"), excluding chemical arrows.
   2. Unicode pseudo-super/subscripts, invisible chars, and non-keyboard homoglyphs.
   3. Exclusive / priority claims ("首次/唯一/仅见/填补空白/均未涉及") needing scope or softening.
-  4. Non-academic buzzwords & vague citation shells (missing "[n]"), with explicit separation
-     for domain-exempt terms ("驱动/维度/重构/张力/闭环/沉淀/打造/博弈").
+  4. Non-academic buzzwords, meta-writing leaks (prompt/dialogue phrases leaking into prose),
+     & vague citation shells (missing "[n]"), with explicit separation for domain-exempt terms.
   5. Percentage-point vs. relative-percentage ambiguity near rate/ratio metrics.
   6. Unsupported degree adverbs ("显著/明显/大幅/极大") in sentences with no digits/citations.
   7. Guardrail D-level phrasing hints (contrastive rhetoric, empty colons, topic shells).
-  8. Empirical convention & citation-style telemetry aligned with corpus_stats.py
+  8. Prose punctuation & dense-parentheses checks (v0.3.0): narrative colons, CJK-to-CJK
+     slashes ("混合/偏析"), heavy/multi-parentheses ("compression-pack" sentences), and
+     high-frequency archaic adverb "亦" density.
+  9. Empirical convention & citation-style telemetry aligned with corpus_stats.py
      (narrative vs. parenthetical citations, diameter symbols, unit/pct/temp spacing, ranges).
 
 What it deliberately NEVER does (per references/guardrails.md):
@@ -121,9 +124,103 @@ GUARDRAIL_D_PATTERNS = [
     ("话题壳/零主语评论", re.compile(r"对于[^，。；\n]{1,16}来说|值得注意的是|不可否认的是")),
 ]
 
+# --- v0.3.0 checks (aligned with corpus_stats.py) ---
+META_WRITING_RE = re.compile(
+    r"务实方向|可落地|落地路径|实用决策支撑|决策支撑|"
+    r"不与[\u4e00-\u9fff]{0,10}重复|非重复案例|新增案例|"
+    r"下文将从[\u4e00-\u9fff]{0,8}维度"
+)
+META_COLON_LINE_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*|[>\-\*]\s*)?(?:摘要|摘\s*要|关键词|关\s*键\s*词|中图分类号|文献标志码|文章编号|"
+    r"收稿日期|修回日期|基金项目|作者简介|第一作者|通讯作者|通信作者|引文格式|引用格式|注|说明|"
+    r"图\s*\d|表\s*\d|Abstract|Keywords|DOI|E-mail|Tel)(?:\s*[：:]|[\s\u3000]+)",
+    re.I,
+)
+INLINE_FIELD_COLON_RE = re.compile(r"(?:编号|E-mail|Email|Tel|DOI|邮箱|电话)\s*$", re.I)
+LIST_COLON_FOLLOW_RE = re.compile(r"^[：:]\s*(?:$|[（(]?[1１一①]|[\-•])")
+CJK_SLASH_RE = re.compile(r"(?<![A-Za-z0-9:/\\])([\u4e00-\u9fff]{1,2})/([\u4e00-\u9fff]{1,2})(?![A-Za-z0-9/\\])")
+CJK_UNIT_NUMERATORS = ("元", "次", "吨", "件", "人", "个", "只", "台", "克", "毫克", "公斤", "千瓦", "度", "转", "米", "毫米", "升")
+CJK_UNIT_DENOMINATORS = ("吨", "天", "日", "年", "月", "时", "小时", "分", "分钟", "秒", "升", "克", "米", "台", "人", "次")
+
+PAREN_PAIR_RE = re.compile(r"[（(]([^（）()]{1,200})[）)]")
+BENIGN_PAREN_RE = re.compile(
+    r"^\s*(?:"
+    r"[A-Za-z0-9_\-\s/·±%≤≥<>.,:+~～=]{1,20}"
+    r"|(?:见|详见|如)?\s*(?:表|图|式|第)\s*[\dA-Za-z\-\.a-z]+(?:[、,，和与及]\s*(?:表|图|式)?\s*[\dA-Za-z\-\.]+)?"
+    r"|\d{1,2}|[一二三四五六七八九十]{1,2}|[a-zA-Z]"
+    r")\s*$"
+)
+SENT_PERIOD_SPLIT_RE = re.compile(r"(?<=[。！？\n])")
+
 REF_SECTION_RE = re.compile(r"^\s*(?:#{1,3}\s*)?(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
 SENT_SPLIT_RE = re.compile(r"(?<=[。！？；\n])")
 CLAUSE_SPLIT_RE = re.compile(r"[，,；;：:。！？\n|]+")
+
+
+def find_prose_colons(text: str):
+    """Find narrative full-width colons in body prose, excluding captions, notes, headings, and list headers."""
+    s = text.strip()
+    if not s or "：" not in s or s.startswith("#") or META_COLON_LINE_RE.match(s):
+        return []
+    hits = []
+    for m in re.finditer(r"：", s):
+        before_clean = re.sub(r"[*_`>\-\s]", "", s[: m.start()])
+        # Skip short label-prefix colons at paragraph/bullet start (e.g. "（1）配比优化：")
+        if len(before_clean) <= 10 and not re.search(r"[，。；]", before_clean):
+            continue
+        # Skip inline metadata field labels (e.g. "E-mail：", "编号：")
+        if INLINE_FIELD_COLON_RE.search(s[: m.start()]):
+            continue
+        # Skip list-introducer colons immediately preceding "(1)" or end-of-line list header
+        if LIST_COLON_FOLLOW_RE.match(s[m.start() :]):
+            continue
+        hits.append((m.start(), m.end()))
+    return hits
+
+
+def find_cjk_slashes(text: str):
+    """Find CJK/CJK coordination slashes (e.g. '混合/偏析'), excluding Chinese compound units."""
+    hits = []
+    for m in CJK_SLASH_RE.finditer(text):
+        left, right = m.group(1), m.group(2)
+        if left.endswith(CJK_UNIT_NUMERATORS) and right.startswith(CJK_UNIT_DENOMINATORS):
+            continue
+        hits.append((m.group(0), m.start(), m.end()))
+    return hits
+
+
+def find_heavy_parens(text: str, long_threshold: int = 15):
+    """Flag 'compression-pack' sentences: a single substantive parenthesis >15 chars or >=2 substantive parens per sentence."""
+    stripped = text.strip()
+    if not stripped or META_COLON_LINE_RE.match(stripped):
+        return []
+    # Skip standalone parenthesized affiliation lines such as "（1. 某重点实验室，...；2. 某学院，...）"
+    if (stripped.startswith("（") and stripped.endswith("）") and "（" not in stripped[1:-1]) or (
+        stripped.startswith("(") and stripped.endswith(")") and "(" not in stripped[1:-1]
+    ):
+        return []
+    hits = []
+    for sent in SENT_PERIOD_SPLIT_RE.split(text):
+        s = sent.strip()
+        if not s or ("（" not in s and "(" not in s):
+            continue
+        substantive = []
+        for m in PAREN_PAIR_RE.finditer(s):
+            inner = m.group(1).strip()
+            if not inner or BENIGN_PAREN_RE.match(inner):
+                continue
+            substantive.append((inner, m.start(), m.end()))
+        if not substantive:
+            continue
+        long_ones = [x for x in substantive if len(x[0]) > long_threshold]
+        if long_ones:
+            reasons = [f"长括号({len(x[0])}字)" for x in long_ones[:2]]
+            if len(substantive) >= 2:
+                reasons.append(f"单句{len(substantive)}对内容括号")
+            hits.append((" + ".join(reasons), s[:90] + ("…" if len(s) > 90 else "")))
+        elif len(substantive) >= 2:
+            hits.append((f"单句{len(substantive)}对内容括号", s[:90] + ("…" if len(s) > 90 else "")))
+    return hits
 
 
 def find_pct_point_risks(text: str):
@@ -232,7 +329,7 @@ def extract_profile_hints(profile_path: Path) -> list:
         return []
     text = profile_path.read_text(encoding="utf-8", errors="replace")
     hints = []
-    keywords = ("样本构成", "叙事引用", "句末", "数值变化", "直径", "单位", "百分号", "范围号", "研究论文", "综述")
+    keywords = ("样本构成", "叙事引用", "句末", "数值变化", "直径", "单位", "百分号", "范围号", "冒号", "斜杠", "亦", "研究论文", "综述")
     for ln in text.splitlines():
         s = ln.strip()
         if not s or s.startswith("#") or s.startswith("---"):
@@ -250,11 +347,16 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "encoding_symbols": [],
         "exclusive_claims": [],
         "buzzwords": [],
+        "meta_writing": [],
         "term_exempt_watch": [],
         "vague_citations": [],
         "pct_point_risk": [],
         "unsupported_degree": [],
         "guardrail_d_hints": [],
+        "prose_colons": [],
+        "cjk_slashes": [],
+        "heavy_parens": [],
+        "yi_occurrences": [],
         "narrative_citations": [],
     }
     telemetry = {
@@ -273,6 +375,8 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "temp_tight": 0,
         "range_tilde": 0,
         "range_dash": 0,
+        "yi_count": 0,
+        "yi_per_10k": 0.0,
         "profile_hints": profile_hints,
     }
 
@@ -352,14 +456,37 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
                 "loc": loc, "kind": kind, "match": m.group(0), "snippet": make_snippet(text, m.start(), m.end()),
             })
 
-        # 4. Buzzwords & domain-exempt term watch
+        # 4. Buzzwords, meta-writing leaks & domain-exempt term watch
         for m in BUZZWORD_RE.finditer(text):
             findings["buzzwords"].append({
+                "loc": loc, "kind": kind, "match": m.group(0), "snippet": make_snippet(text, m.start(), m.end()),
+            })
+        for m in META_WRITING_RE.finditer(text):
+            findings["meta_writing"].append({
                 "loc": loc, "kind": kind, "match": m.group(0), "snippet": make_snippet(text, m.start(), m.end()),
             })
         for m in TERM_EXEMPT_WATCH_RE.finditer(text):
             findings["term_exempt_watch"].append({
                 "loc": loc, "kind": kind, "match": m.group(0), "snippet": make_snippet(text, m.start(), m.end()),
+            })
+
+        # 8. v0.3.0 prose punctuation, dense parentheses, and "亦" frequency
+        for s_idx, e_idx in find_prose_colons(text):
+            findings["prose_colons"].append({
+                "loc": loc, "kind": kind, "match": "：", "snippet": make_snippet(text, s_idx, e_idx, 22),
+            })
+        for match_txt, s_idx, e_idx in find_cjk_slashes(text):
+            findings["cjk_slashes"].append({
+                "loc": loc, "kind": kind, "match": match_txt, "snippet": make_snippet(text, s_idx, e_idx, 20),
+            })
+        for reason, sent_snip in find_heavy_parens(text):
+            findings["heavy_parens"].append({
+                "loc": loc, "kind": kind, "match": reason, "snippet": sent_snip,
+            })
+        for m in re.finditer(r"亦", text):
+            telemetry["yi_count"] += 1
+            findings["yi_occurrences"].append({
+                "loc": loc, "kind": kind, "match": "亦", "snippet": make_snippet(text, m.start(), m.end(), 18),
             })
 
         # Sentence-level checks: vague citation shells, pct-point ambiguity, unsupported degree adverbs
@@ -395,6 +522,8 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
                 })
 
     telemetry["diam_symbols"] = dict(telemetry["diam_symbols"].most_common())
+    per10k = max(telemetry["cjk_chars"] / 10000.0, 0.0001)
+    telemetry["yi_per_10k"] = round(telemetry["yi_count"] / per10k, 2) if telemetry["cjk_chars"] else 0.0
     return {"telemetry": telemetry, "findings": findings}
 
 
@@ -428,6 +557,8 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         + (f"（留空占 {100.0 * t['temp_spaced'] / temp_tot:.1f}%）" if temp_tot else ""),
         f"- **数值范围号**：波浪号 `～/~` {t['range_tilde']} vs 横线 `-/–/—` {t['range_dash']}"
         + (f"（波浪号占 {100.0 * t['range_tilde'] / range_tot:.1f}%）" if range_tot else ""),
+        f"- **书面词 `亦` 频率**：正文 {t['yi_count']} 处（{t['yi_per_10k']:.2f} / 万字"
+        + ("，**偏高，建议核查是否机械重复**）" if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3 else "）"),
         "",
     ]
 
@@ -445,11 +576,17 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         ("pct_point_risk", "5. 百分点 vs 相对百分比口径预警（核对原文是“百分点”还是“相对 %”）"),
         ("vague_citations", "6. 疑似虚假引用壳（同句未见 `[n]` 引文标注）"),
         ("buzzwords", "7. 非学术营销/口号词（建议替换为朴素学术表述）"),
-        ("unsupported_degree", "8. 无同句数值/引文的程度修饰词（确认是否有前文数据或检验支撑）"),
-        ("guardrail_d_hints", "9. 护栏 D 级腔调线索（仅供参考，服从学术豁免与学科画像）"),
-        ("term_exempt_watch", "10. 术语豁免观察词（若为真实学科术语一律放过，仅排查隐喻滥用）"),
-        ("narrative_citations", "11. 叙事引用明细（用于自查是否退化为连续人名流水账）"),
+        ("meta_writing", "8. 疑似元写作/汇报泄漏词（核查是否把对话约束或自评语写进正文）"),
+        ("heavy_parens", "9. 压缩包括号预警（长括号 >15 字或单句 ≥2 对内容括号，建议拆为陈述句）"),
+        ("cjk_slashes", "10. 汉字并列斜杠 `/`（中文正文并列建议改为顿号或连词）"),
+        ("prose_colons", "11. 正文叙述冒号 `：`（观测项：参照 domain-profile.md 实测基线决定改逗号/句号）"),
+        ("unsupported_degree", "12. 无同句数值/引文的程度修饰词（确认是否有前文数据或检验支撑）"),
+        ("guardrail_d_hints", "13. 护栏 D 级腔调线索（仅供参考，服从学术豁免与学科画像）"),
+        ("term_exempt_watch", "14. 术语豁免观察词（若为真实学科术语一律放过，仅排查隐喻滥用）"),
+        ("narrative_citations", "15. 叙事引用明细（用于自查是否退化为连续人名流水账）"),
     ]
+    if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3:
+        sections.append(("yi_occurrences", "16. 高频书面词 `亦` 明细（>3 次/万字，排查机械重复）"))
 
     lines.append("## 汇总计数")
     lines.append("")

@@ -32,8 +32,8 @@ def make_cn_pdf(path: Path, author: str, affil: str, body_repeat: int = 4, inclu
         base = (
             "本研究考察了给料粒度与配比参数对系统能耗的影响。"
             "试验采用 Φ25 mm 试件，固相浓度 75%，温度 25 ℃，粒度范围 0.074～0.15 mm。"
-            "王五等[1]指出密度差异可能引起颗粒分布变化[2-3]。"
-            "工业试验表明台时能耗由 420 kW 降至 280 kW，通常在一定程度上改善过载现象。\n"
+            "王五等[1]指出密度差异可能引起颗粒分布变化[2-3]，其结果亦与前人一致。"
+            "工业试验表明台时能耗由 420 kW 降至 280 kW，存在协同效应：在低速条件下通常改善过载现象。\n"
         )
         if include_arrow and page_idx == 1:
             base += "表格记录 420→280 kW。\n"
@@ -101,3 +101,6 @@ def test_discover_and_corpus_stats(tmp_path: Path):
     assert s["unit_spaced"] > 0
     assert s["cite_total"] > 0 and s["cite_narrative"] > 0
     assert "引言" in s["h1_headings"]
+    assert s["prose_colon_docs"] == 7 and s["prose_colon_hits"] > 0
+    assert s["yi_docs"] == 7 and s["yi_hits"] > 0
+    assert s["cjk_slash_hits"] == 0
