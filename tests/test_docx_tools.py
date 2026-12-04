@@ -21,11 +21,18 @@ def build_synthetic_docx(path: Path) -> Path:
     doc.add_paragraph("摘要：本文综述了多相颗粒体系的运动与能耗特征。")
     doc.add_paragraph("1\u3000引言")
 
-    # Body paragraph with Unicode super/subscripts, homoglyphs, invisible char, and a tab run
+    # Body paragraph with Unicode super/subscripts (including adjacent SO₄²⁻ and x₍₁₎), homoglyphs, invisible char, and a tab run
     p1 = doc.add_paragraph()
-    r1 = p1.add_run("颗粒堆积密度为 7.8 kg/m³，转速 15 min⁻¹，含水 H₂O，比例 3∶1，直径 ⌀25 mm，温度 −5 ℃。\u200b")
+    r1 = p1.add_run(
+        "颗粒堆积密度为 7.8 kg/m³，转速 15 min⁻¹，含水 H₂O，离子 SO₄²⁻，下标 x₍₁₎，"
+        "比例 3∶1，直径 ⌀25 mm，温度 −5 ℃。\u200b"
+    )
     tab_el = r1._element.makeelement(qn("w:tab"), {})
     r1._element.append(tab_el)
+
+    # Body paragraph with plain-text suspected scripts (read-only hint; must NEVER be auto-modified)
+    # plus model codes (MQY2740, P80, 3D) that must NOT be false-positived
+    doc.add_paragraph("纯文本示例 Al2O3 与 12 m3 及 10 min-1 需人工确认；设备 MQY2740、P80 与 3D 模型不误报。")
 
     # Body paragraph with a synthetic Zotero field containing homoglyphs in instrText (must be untouched)
     p2 = doc.add_paragraph()
@@ -112,6 +119,9 @@ def test_audit_and_fix_roundtrip(tmp_path: Path):
     assert report["format"]["conventions"]["captions_total"] == 1
     assert report["format"]["conventions"]["captions_with_en"] == 1
     assert report["format"]["conventions"]["table_note_issues"], "Should flag table note above table"
+    ps_matches = [x["match"] for x in report["format"]["conventions"]["plain_text_script_candidates"]]
+    assert {"Al2O3", "m3", "min-1"} <= set(ps_matches), f"Expected plain-text script hints, got {ps_matches}"
+    assert not any(bad in ps_matches for bad in ("MQY2740", "P80", "3D"))
     assert report["format"]["package"]["reference_fields"]["zotero_item"] == 1
 
     prov_items = {r["item"]: r for r in report["provenance"]["items"]}
@@ -164,3 +174,22 @@ def test_audit_and_fix_roundtrip(tmp_path: Path):
     doc_after = Document(str(src))
     ref_line = [p.text for p in doc_after.paragraphs if p.text.startswith("[1]")][0]
     assert "DA CONCEIÇÃO" in ref_line and "Sn–Ta–Nb" in ref_line
+
+    # Verify adjacent SO₄²⁻ was split into separate subscript("4") and superscript("2-") runs, and x₍₁₎ became subscript("(1)")
+    p1_after = [p for p in doc_after.paragraphs if "SO42-" in p.text][0]
+    va_runs = []
+    for r in p1_after._element.findall(qn("w:r")):
+        txt = "".join(t.text or "" for t in r.findall(qn("w:t")))
+        rPr = r.find(qn("w:rPr"))
+        va = rPr.find(qn("w:vertAlign")) if rPr is not None else None
+        va_val = va.get(qn("w:val")) if va is not None else None
+        if va_val:
+            va_runs.append((txt, va_val))
+    assert ("4", "subscript") in va_runs and ("2-", "superscript") in va_runs, f"Adjacent SO4^2- split failed: {va_runs}"
+    assert ("(1)", "subscript") in va_runs, f"Subscript parentheses conversion failed: {va_runs}"
+
+    # Verify already-formatted H₂O (now true subscript) is NOT re-flagged as plain-text H2O,
+    # while unformatted plain-text Al2O3/m3/min-1 remained untouched and still reported read-only
+    ps_after = [x["match"] for x in r2["format"]["conventions"]["plain_text_script_candidates"]]
+    assert "H2O" not in ps_after, f"True-subscript H2O should not be flagged as plain text: {ps_after}"
+    assert {"Al2O3", "m3", "min-1"} <= set(ps_after), "Plain-text scripts must not be auto-modified"

@@ -51,7 +51,8 @@ SUP_MAP = {
 }
 SUB_MAP = {
     "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6",
-    "₇": "7", "₈": "8", "₉": "9", "₊": "+", "₋": "-",
+    "₇": "7", "₈": "8", "₉": "9", "₊": "+", "₋": "-", "₌": "=", "₍": "(",
+    "₎": ")",
 }
 VAR_MAP = {
     "\u2236": ":", "\u2212": "-", "\u2013": "-", "\u2012": "-", "\u2010": "-",
@@ -255,10 +256,12 @@ def fix_encoding(doc, dry: bool, log: list):
                 ch = text[i]
                 if ch in SUP_MAP or ch in SUB_MAP:
                     j = i
-                    fmt = "superscript" if ch in SUP_MAP else "subscript"
+                    is_sup = ch in SUP_MAP
+                    cur_map = SUP_MAP if is_sup else SUB_MAP
+                    fmt = "superscript" if is_sup else "subscript"
                     buf = ""
-                    while j < len(text) and (text[j] in SUP_MAP or text[j] in SUB_MAP):
-                        buf += SUP_MAP.get(text[j], SUB_MAP.get(text[j], ""))
+                    while j < len(text) and text[j] in cur_map:
+                        buf += cur_map[text[j]]
                         j += 1
                     segs.append((buf, fmt))
                     hit["Unicode上下标->格式"] += 1

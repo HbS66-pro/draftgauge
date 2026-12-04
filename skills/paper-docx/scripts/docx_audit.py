@@ -53,6 +53,20 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 SUP_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ"
 SUB_CHARS = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎"
+# Read-only hints for plain-text chemical formulas / unit exponents that may need Word vertAlign.
+# Never auto-modified because domain conventions vary (e.g., model codes or intentional plain text).
+PLAIN_SCRIPT_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:"
+    r"H2O|CO2|SO2|NO2|NO3|O2|N2|H2|Cl2|SiO2|Al2O3|Fe2O3|Fe3O4|TiO2|ZrO2|"
+    r"CaCO3|Ca\(OH\)2|Mg\(OH\)2|H2SO4|HNO3|H3PO4|Na2CO3|NaHCO3|Na2SO4|Na2S|"
+    r"K2O|Na2O|P2O5|FeS2|CuFeS2|Cu2S|NH3|CH4|"
+    r"SO42-|CO32-|PO43-|Fe2\+|Fe3\+|Cu2\+|Ca2\+|Mg2\+|Zn2\+|Pb2\+|NH4\+|"
+    r"(?:km|m|dm|cm|mm|μm|nm)[23]|"
+    r"(?:min|s|h|L|mL|mol|g|kg|t|m|cm|mm|km)-[123]|"
+    r"10\^-?\d+"
+    r")(?![A-Za-z0-9])"
+)
+REF_HEAD_RE = re.compile(r"^\s*(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
 INVIS = {
     "\u200b": "零宽空格",
     "\u200c": "零宽不连字",
@@ -581,6 +595,68 @@ def audit_format(path: Path):
     else:
         add(f"  表格内符号 '{arrow}'：无")
 
+    # Plain-text suspected unformatted sub/superscripts (read-only hint only; never auto-fixed)
+    def plain_text_chunks(p_el):
+        """Merge adjacent normal (non-field, non-vertAlign) runs so already-formatted H<sub>2</sub>O is never flagged."""
+        chunks, buf = [], []
+        for r, t, d in iter_runs(p_el):
+            if d > 0:
+                if buf:
+                    chunks.append("".join(buf))
+                    buf = []
+                continue
+            rPr = r.find(qn("w:rPr"))
+            va = rPr.find(qn("w:vertAlign")) if rPr is not None else None
+            if va is not None and va.get(qn("w:val")) in ("superscript", "subscript"):
+                if buf:
+                    chunks.append("".join(buf))
+                    buf = []
+                continue
+            if t:
+                buf.append(t)
+        if buf:
+            chunks.append("".join(buf))
+        return chunks
+
+    plain_script_hits = []
+    in_refs_e = False
+    for pi, p in enumerate(doc.paragraphs):
+        ptxt = p.text.strip()
+        if REF_HEAD_RE.match(ptxt):
+            in_refs_e = True
+            continue
+        if in_refs_e:
+            continue
+        for ch_txt in plain_text_chunks(p._element):
+            for m in PLAIN_SCRIPT_RE.finditer(ch_txt):
+                plain_script_hits.append({
+                    "loc": f"段{pi}",
+                    "match": m.group(0),
+                    "snippet": ch_txt[max(0, m.start() - 12) : min(len(ch_txt), m.end() + 12)].strip(),
+                })
+    for ti, tb in enumerate(doc.tables, 1):
+        for ri, row in enumerate(tb.rows, 1):
+            for ci, c in enumerate(row.cells, 1):
+                for p in c.paragraphs:
+                    for ch_txt in plain_text_chunks(p._element):
+                        for m in PLAIN_SCRIPT_RE.finditer(ch_txt):
+                            plain_script_hits.append({
+                                "loc": f"表{ti}-R{ri}-C{ci}",
+                                "match": m.group(0),
+                                "snippet": ch_txt[max(0, m.start() - 12) : min(len(ch_txt), m.end() + 12)].strip(),
+                            })
+
+    if plain_script_hits:
+        cnt_ps = Counter(h["match"] for h in plain_script_hits)
+        add(
+            f"  疑似纯文本未转上下标：{len(plain_script_hits)} 处 {dict(cnt_ps.most_common(10))}"
+            " [INFO] —— 仅提示不自动改，请结合本专业规范由作者确认"
+        )
+        for h in plain_script_hits[:10]:
+            add(f"     {h['loc']}  {h['match']!r}  — {h['snippet']!r}")
+    else:
+        add("  疑似纯文本未转上下标：无")
+
     # Section page numbers & text area + tblGrid overflow check
     sections_info = []
     min_text_twips = None
@@ -615,6 +691,7 @@ def audit_format(path: Path):
         "table_dashes": dict(dash),
         "table_arrows": n_arr,
         "body_arrows": arr_body,
+        "plain_text_script_candidates": plain_script_hits,
         "sections": sections_info,
         "table_grid_warnings": grid_warns,
     }
