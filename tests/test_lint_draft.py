@@ -187,3 +187,35 @@ def test_lint_docx_skips_instrtext_and_refs(tmp_path: Path):
     assert f["arrow_numeric"][0]["kind"] == "table"
     # Percentage-point ambiguity in body paragraph
     assert len(f["pct_point_risk"]) == 1
+
+
+def test_lint_v032_short_expl_parens_signposting_and_drift(tmp_path: Path):
+    draft = tmp_path / "v032_draft.md"
+    draft.write_text(
+        "# 3 测试章节\n\n"
+        "基于此，本文汇总如下。下文按工况展开。"
+        "本文首先梳理工艺，进而分析机理，随后比较模型，最后总结趋势。\n"
+        "试验可借助新型表征手段（如高频射线追踪技术）开展（如图 1）或参考仿真结果（见表 1）与数值方法(DEM)。\n"
+        "未来研究可采用耦合方案。例如，先开展小试标定以统一统计口径。\n"
+        "不同公式中同一符号含义不同，例如参数 N 的定义各异。\n",
+        encoding="utf-8",
+    )
+
+    res = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--json"])
+    assert res.returncode == 0, res.stderr
+    f = json.loads(res.stdout)["findings"]
+
+    # Short explanatory paren caught; benign figure/table/acronym parens exempted
+    assert len(f["heavy_parens"]) == 1
+    assert "举例/补充括号" in f["heavy_parens"][0]["match"]
+    assert "高频射线追踪技术" in f["heavy_parens"][0]["snippet"]
+
+    # Signposting and sentence-initial "例如，" caught; mid-sentence "例如" exempted
+    meta_matches = [x["match"] for x in f["meta_writing"]]
+    assert any("基于此" in m for m in meta_matches)
+    assert any("下文按" in m for m in meta_matches)
+    assert any("首先" in m and "最后" in m for m in meta_matches)
+    assert sum(1 for m in meta_matches if "例如" in m) == 1
+
+    # Cross-disciplinary drift watch term caught
+    assert any("口径" in x["match"] for x in f["term_exempt_watch"])

@@ -14,9 +14,9 @@ What it checks (mechanical, deterministic, locatable):
   5. Percentage-point vs. relative-percentage ambiguity near rate/ratio metrics.
   6. Unsupported degree adverbs ("显著/明显/大幅/极大") in sentences with no digits/citations.
   7. Guardrail D-level phrasing hints (contrastive rhetoric, empty colons, topic shells).
-  8. Prose punctuation & dense-parentheses checks (v0.3.0): narrative colons, CJK-to-CJK
-     slashes ("混合/偏析"), heavy/multi-parentheses ("compression-pack" sentences), and
-     high-frequency archaic adverb "亦" density.
+  8. Prose punctuation & dense-parentheses checks (v0.3.0/v0.3.2): narrative colons, CJK-to-CJK
+     slashes ("混合/偏析"), heavy/multi-parentheses & short explanatory parens ("（如/例如/即…）"),
+     review signposting ("基于此/下文…/首先…进而…随后…最后/句首例如"), and high-frequency "亦" density.
   9. Empirical convention & citation-style telemetry aligned with corpus_stats.py
      (narrative vs. parenthetical citations, diameter symbols, unit/pct/temp spacing, ranges).
 
@@ -97,7 +97,7 @@ BUZZWORD_RE = re.compile(
     r"不可或缺|具有里程碑式的意义|发挥着不可替代的作用|为[\u4e00-\u9fff]{0,12}奠定了(?:坚实)?基础|"
     r"让我们拭目以待"
 )
-TERM_EXEMPT_WATCH_RE = re.compile(r"驱动|维度|重构|张力|闭环|沉淀|打造|博弈")
+TERM_EXEMPT_WATCH_RE = re.compile(r"驱动|维度|重构|张力|闭环|沉淀|打造|博弈|口径")
 
 VAGUE_CITE_SHELL_RE = re.compile(
     r"专家指出|业内人士认为|有研究指出|相关研究表明|大量研究表明|(?<![\u4e00-\u9fff])研究表明|数据显示"
@@ -124,11 +124,14 @@ GUARDRAIL_D_PATTERNS = [
     ("话题壳/零主语评论", re.compile(r"对于[^，。；\n]{1,16}来说|值得注意的是|不可否认的是")),
 ]
 
-# --- v0.3.0 checks (aligned with corpus_stats.py) ---
+# --- v0.3.0 / v0.3.2 checks (aligned with corpus_stats.py) ---
 META_WRITING_RE = re.compile(
     r"务实方向|可落地|落地路径|实用决策支撑|决策支撑|"
     r"不与[\u4e00-\u9fff]{0,10}重复|非重复案例|新增案例|"
-    r"下文将从[\u4e00-\u9fff]{0,8}维度"
+    r"基于此[，,]?\s*本文|"
+    r"下文(?:将|按|从|围绕|分别|拟)|"
+    r"首先[^。！？\n]{2,35}进而[^。！？\n]{2,35}随后[^。！？\n]{2,35}最后|"
+    r"(?:^|[。！？；])\s*例如[，,]"
 )
 META_COLON_LINE_RE = re.compile(
     r"^\s*(?:#{1,6}\s*|[>\-\*]\s*)?(?:摘要|摘\s*要|关键词|关\s*键\s*词|中图分类号|文献标志码|文章编号|"
@@ -150,6 +153,7 @@ BENIGN_PAREN_RE = re.compile(
     r"|\d{1,2}|[一二三四五六七八九十]{1,2}|[a-zA-Z]"
     r")\s*$"
 )
+EXPLANATORY_PAREN_RE = re.compile(r"^(?:如|例如|比如|即|包括|含|其中|简称|又称|俗称)")
 SENT_PERIOD_SPLIT_RE = re.compile(r"(?<=[。！？\n])")
 
 REF_SECTION_RE = re.compile(r"^\s*(?:#{1,3}\s*)?(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
@@ -213,13 +217,17 @@ def find_heavy_parens(text: str, long_threshold: int = 15):
         if not substantive:
             continue
         long_ones = [x for x in substantive if len(x[0]) > long_threshold]
+        expl_ones = [x for x in substantive if EXPLANATORY_PAREN_RE.match(x[0])]
+        short_expl = [x for x in expl_ones if len(x[0]) <= long_threshold]
+        reasons = []
         if long_ones:
-            reasons = [f"长括号({len(x[0])}字)" for x in long_ones[:2]]
-            if len(substantive) >= 2:
-                reasons.append(f"单句{len(substantive)}对内容括号")
+            reasons.extend(f"长括号({len(x[0])}字)" for x in long_ones[:2])
+        if len(substantive) >= 2:
+            reasons.append(f"单句{len(substantive)}对内容括号")
+        if short_expl:
+            reasons.extend(f"举例/补充括号({len(x[0])}字)" for x in short_expl[:2])
+        if reasons:
             hits.append((" + ".join(reasons), s[:90] + ("…" if len(s) > 90 else "")))
-        elif len(substantive) >= 2:
-            hits.append((f"单句{len(substantive)}对内容括号", s[:90] + ("…" if len(s) > 90 else "")))
     return hits
 
 
@@ -576,13 +584,13 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         ("pct_point_risk", "5. 百分点 vs 相对百分比口径预警（核对原文是“百分点”还是“相对 %”）"),
         ("vague_citations", "6. 疑似虚假引用壳（同句未见 `[n]` 引文标注）"),
         ("buzzwords", "7. 非学术营销/口号词（建议替换为朴素学术表述）"),
-        ("meta_writing", "8. 疑似元写作/汇报泄漏词（核查是否把对话约束或自评语写进正文）"),
-        ("heavy_parens", "9. 压缩包括号预警（长括号 >15 字或单句 ≥2 对内容括号，建议拆为陈述句）"),
+        ("meta_writing", "8. 疑似元写作/报幕与汇报泄漏词（核查对话约束、报幕体或句首举例口语）"),
+        ("heavy_parens", "9. 压缩包与举例补充括号预警（长括号 >15 字、单句 ≥2 对或短举例/补充括号，建议融进正句）"),
         ("cjk_slashes", "10. 汉字并列斜杠 `/`（中文正文并列建议改为顿号或连词）"),
         ("prose_colons", "11. 正文叙述冒号 `：`（观测项：参照 domain-profile.md 实测基线决定改逗号/句号）"),
         ("unsupported_degree", "12. 无同句数值/引文的程度修饰词（确认是否有前文数据或检验支撑）"),
         ("guardrail_d_hints", "13. 护栏 D 级腔调线索（仅供参考，服从学术豁免与学科画像）"),
-        ("term_exempt_watch", "14. 术语豁免观察词（若为真实学科术语一律放过，仅排查隐喻滥用）"),
+        ("term_exempt_watch", "14. 术语豁免与跨界观察词（真实学科术语一律放过，排查隐喻/跨界汇报词滥用）"),
         ("narrative_citations", "15. 叙事引用明细（用于自查是否退化为连续人名流水账）"),
     ]
     if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3:
