@@ -56,14 +56,21 @@ NARRATIVE_CITE_RE = re.compile(
 )
 ANY_CITE_RE = re.compile(r"\[\s*\d+(?:[\s,\-–—]+\d+)*\s*\]")
 
-UNIT_SPACED_RE = re.compile(r"\d\s+(?:mm|cm|m|km|μm|nm|kg|g|mg|t/h|kW|MPa|kPa|Pa|Hz|r/min|min|h|s|mL|L)\b")
-UNIT_TIGHT_RE = re.compile(r"\d(?:mm|cm|μm|nm|kg|mg|t/h|kW|MPa|kPa|Hz|r/min|mL)\b")
+UNIT_SPACED_RE = re.compile(r"\d\s+(?:mm|cm|m|km|μm|nm|kg|g|mg|t/h|kW|MPa|kPa|Pa|Hz|r/min|min|h|d|s|mL|L)(?![A-Za-z])")
+UNIT_TIGHT_RE = re.compile(r"\d(?:mm|cm|μm|nm|kg|mg|t/h|kW|MPa|kPa|Hz|r/min|mL)(?![A-Za-z])")
 PCT_SPACED_RE = re.compile(r"\d\s+%")
 PCT_TIGHT_RE = re.compile(r"\d%")
 TEMP_SPACED_RE = re.compile(r"\d\s+℃")
 TEMP_TIGHT_RE = re.compile(r"\d℃")
 RANGE_TILDE_RE = re.compile(r"\d+(?:\.\d+)?\s*[～~]\s*\d+(?:\.\d+)?")
 RANGE_DASH_RE = re.compile(r"\d+(?:\.\d+)?\s*[—–\-]\s*\d+(?:\.\d+)?")
+# CJK <-> ASCII/digit manual spacing ("Pangu" whitespace) telemetry; excludes leading numbering, unit spaces & thousands spaces.
+HEAD_PREFIX_STRIP_RE = re.compile(r"^(?:摘\s+要：|(?:图|表|Fig\.?|Table)\s*\d+\s+|(?:#+\s*)?\d+(?:\.\d+)*\s+)", re.I)
+EN_CAPTION_LINE_RE = re.compile(r"^\s*(?:Fig\.?|Figure|Table)\s*\d", re.I)
+CJK_NUM_SPACED_RE = re.compile(r"[\u4e00-\u9fff] [0-9]|[0-9] [\u4e00-\u9fff]")
+CJK_NUM_TIGHT_RE = re.compile(r"[\u4e00-\u9fff][0-9]|[0-9][\u4e00-\u9fff]")
+CJK_EN_SPACED_RE = re.compile(r"[\u4e00-\u9fff] [A-Za-z]|[A-Za-z] [\u4e00-\u9fff]")
+CJK_EN_TIGHT_RE = re.compile(r"[\u4e00-\u9fff][A-Za-z]|[A-Za-z][\u4e00-\u9fff]")
 
 # --- Encoding & homoglyph sets (aligned with paper-docx/scripts/docx_audit.py) ---
 PSEUDO_SCRIPT_CHARS = set("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
@@ -365,6 +372,7 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "cjk_slashes": [],
         "heavy_parens": [],
         "yi_occurrences": [],
+        "cjk_spacing_hints": [],
         "narrative_citations": [],
     }
     telemetry = {
@@ -383,6 +391,10 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "temp_tight": 0,
         "range_tilde": 0,
         "range_dash": 0,
+        "cjk_num_spaced": 0,
+        "cjk_num_tight": 0,
+        "cjk_en_spaced": 0,
+        "cjk_en_tight": 0,
         "yi_count": 0,
         "yi_per_10k": 0.0,
         "profile_hints": profile_hints,
@@ -435,6 +447,26 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         telemetry["temp_tight"] += len(TEMP_TIGHT_RE.findall(text))
         telemetry["range_tilde"] += len(RANGE_TILDE_RE.findall(text))
         telemetry["range_dash"] += len(RANGE_DASH_RE.findall(text))
+        # CJK <-> digit / ASCII manual spacing (only on Chinese units, skip English captions & metadata headers)
+        if not EN_CAPTION_LINE_RE.match(text) and not META_COLON_LINE_RE.match(text) and CJK_RE.search(text):
+            sp_body = HEAD_PREFIX_STRIP_RE.sub("", text)
+            cns = len(CJK_NUM_SPACED_RE.findall(sp_body))
+            cnt = len(CJK_NUM_TIGHT_RE.findall(sp_body))
+            ces = len(CJK_EN_SPACED_RE.findall(sp_body))
+            cet = len(CJK_EN_TIGHT_RE.findall(sp_body))
+            telemetry["cjk_num_spaced"] += cns
+            telemetry["cjk_num_tight"] += cnt
+            telemetry["cjk_en_spaced"] += ces
+            telemetry["cjk_en_tight"] += cet
+            if cns + ces > 0 and len(findings["cjk_spacing_hints"]) < 50:
+                m_sp = CJK_NUM_SPACED_RE.search(sp_body) or CJK_EN_SPACED_RE.search(sp_body)
+                if m_sp:
+                    findings["cjk_spacing_hints"].append({
+                        "loc": loc,
+                        "kind": kind,
+                        "match": f"汉字-数字空 {cns} / 汉字-西文空 {ces}",
+                        "snippet": make_snippet(sp_body, m_sp.start(), m_sp.end(), 18),
+                    })
 
         # Citation telemetry
         cites_in_u = ANY_CITE_RE.findall(text)
@@ -532,6 +564,11 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
     telemetry["diam_symbols"] = dict(telemetry["diam_symbols"].most_common())
     per10k = max(telemetry["cjk_chars"] / 10000.0, 0.0001)
     telemetry["yi_per_10k"] = round(telemetry["yi_count"] / per10k, 2) if telemetry["cjk_chars"] else 0.0
+    cjk_sp_tot = telemetry["cjk_num_spaced"] + telemetry["cjk_en_spaced"]
+    cjk_all_tot = cjk_sp_tot + telemetry["cjk_num_tight"] + telemetry["cjk_en_tight"]
+    telemetry["cjk_spacing_flag"] = bool(cjk_sp_tot >= 10 and cjk_all_tot > 0 and (cjk_sp_tot / cjk_all_tot) >= 0.5)
+    if not telemetry["cjk_spacing_flag"]:
+        findings["cjk_spacing_hints"] = []
     return {"telemetry": telemetry, "findings": findings}
 
 
@@ -546,6 +583,8 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
     pct_tot = t["pct_spaced"] + t["pct_tight"]
     temp_tot = t["temp_spaced"] + t["temp_tight"]
     range_tot = t["range_tilde"] + t["range_dash"]
+    cjk_num_tot = t["cjk_num_spaced"] + t["cjk_num_tight"]
+    cjk_en_tot = t["cjk_en_spaced"] + t["cjk_en_tight"]
 
     lines = [
         f"# 草稿只读体检报告（`{t['source']}`）",
@@ -565,6 +604,11 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         + (f"（留空占 {100.0 * t['temp_spaced'] / temp_tot:.1f}%）" if temp_tot else ""),
         f"- **数值范围号**：波浪号 `～/~` {t['range_tilde']} vs 横线 `-/–/—` {t['range_dash']}"
         + (f"（波浪号占 {100.0 * t['range_tilde'] / range_tot:.1f}%）" if range_tot else ""),
+        f"- **中西文/数字手动空格（C 级体例）**：汉字↔数字 留空 {t['cjk_num_spaced']} vs 紧贴 {t['cjk_num_tight']}"
+        + (f"（留空占 {100.0 * t['cjk_num_spaced'] / cjk_num_tot:.1f}%）" if cjk_num_tot else "")
+        + f"；汉字↔西文 留空 {t['cjk_en_spaced']} vs 紧贴 {t['cjk_en_tight']}"
+        + (f"（留空占 {100.0 * t['cjk_en_spaced'] / cjk_en_tot:.1f}%）" if cjk_en_tot else "")
+        + ("（**偏高**：Word 默认开启中西文自动间距，按需用 `paper-docx --fix-cjk-spacing` 清理，勿删单位与千位空格）" if t["cjk_spacing_flag"] else ""),
         f"- **书面词 `亦` 频率**：正文 {t['yi_count']} 处（{t['yi_per_10k']:.2f} / 万字"
         + ("，**偏高，建议核查是否机械重复**）" if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3 else "）"),
         "",
@@ -595,6 +639,8 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
     ]
     if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3:
         sections.append(("yi_occurrences", "16. 高频书面词 `亦` 明细（>3 次/万字，排查机械重复）"))
+    if t["cjk_spacing_flag"]:
+        sections.append(("cjk_spacing_hints", "17. 中西文/数字间手动“盘古之白”空格（C 级体例观察；保留单位与千位空格）"))
 
     lines.append("## 汇总计数")
     lines.append("")

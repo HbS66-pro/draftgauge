@@ -193,3 +193,76 @@ def test_audit_and_fix_roundtrip(tmp_path: Path):
     ps_after = [x["match"] for x in r2["format"]["conventions"]["plain_text_script_candidates"]]
     assert "H2O" not in ps_after, f"True-subscript H2O should not be flagged as plain text: {ps_after}"
     assert {"Al2O3", "m3", "min-1"} <= set(ps_after), "Plain-text scripts must not be auto-modified"
+
+
+def test_fix_cjk_spacing_preserves_units_thousands_fields_and_refs(tmp_path: Path):
+    path = tmp_path / "spacing.docx"
+    doc = Document()
+    doc.add_paragraph("测试中文标题")
+    doc.add_paragraph("摘  要：球磨时约 85% 的输入能量损失，采用 DEM 模拟验证。")
+    doc.add_paragraph("1  引言")
+
+    p = doc.add_paragraph()
+    p.add_run("功率由 6 357 kW 降至 5 460 kW，")
+    p.add_run("密度为 1.00 g/cm")
+    rsup = p.add_run("3")
+    rsup.font.superscript = True
+    p.add_run(" 为估算边界，")
+    for kind in ("begin", "instr", "separate", "text", "end"):
+        r = p._element.makeelement(qn("w:r"), {})
+        if kind in ("begin", "separate", "end"):
+            fc = r.makeelement(qn("w:fldChar"), {})
+            fc.set(qn("w:fldCharType"), kind)
+            r.append(fc)
+        elif kind == "instr":
+            it = r.makeelement(qn("w:instrText"), {})
+            it.set(qn("xml:space"), "preserve")
+            it.text = ' ADDIN ZOTERO_ITEM {"title":"Keep 123 abc"} '
+            r.append(it)
+        else:
+            t = r.makeelement(qn("w:t"), {})
+            t.text = "[1]"
+            r.append(t)
+        p._element.append(r)
+    p.add_run(" 详见图 1。")
+
+    doc.add_paragraph("图1  钢-瓷混合介质示意图")
+    doc.add_paragraph("Fig. 1  Schematic of steel-ceramic mixed media")
+    doc.add_paragraph("REFERENCES")
+    doc.add_paragraph("[1] Smith J. Testing 2025 paper[J]. Powder Technol, 2025.")
+    doc.add_paragraph("Abstract: Keep all English spaces here with 85% values.")
+    doc.save(str(path))
+
+    # Audit detects manual spaces before fix
+    res_a1 = run_cmd([sys.executable, str(AUDIT_SCRIPT), str(path), "--json"])
+    assert res_a1.returncode == 0, res_a1.stderr
+    sp1 = json.loads(res_a1.stdout)["format"]["conventions"]["cjk_spacing"]
+    assert sp1["zh_num_spaced"] >= 5 and sp1["zh_en_spaced"] >= 1
+    assert sp1["unit_spaced"] >= 3 and sp1["thousands_spaced"] == 2
+
+    # Fix with --fix-cjk-spacing --yes
+    bak = tmp_path / "bak_sp"
+    res_f = run_cmd([
+        sys.executable, str(FIX_SCRIPT), str(path),
+        "--backup-dir", str(bak), "--fix-cjk-spacing", "--yes",
+    ])
+    assert res_f.returncode == 0, res_f.stderr + "\n" + res_f.stdout
+
+    doc2 = Document(str(path))
+    texts = [pp.text for pp in doc2.paragraphs]
+    assert texts[1] == "摘  要：球磨时约85%的输入能量损失，采用DEM模拟验证。"
+    assert texts[2] == "1  引言"
+    assert "6 357 kW降至5 460 kW" in texts[3]
+    assert "g/cm3为估算边界" in texts[3]
+    assert "详见图1。" in texts[3]
+    assert texts[4] == "图1  钢-瓷混合介质示意图"
+    assert texts[5] == "Fig. 1  Schematic of steel-ceramic mixed media"
+    assert texts[8] == "Abstract: Keep all English spaces here with 85% values."
+
+    res_a2 = run_cmd([sys.executable, str(AUDIT_SCRIPT), str(path), "--json"])
+    assert res_a2.returncode == 0, res_a2.stderr
+    sp2 = json.loads(res_a2.stdout)["format"]["conventions"]["cjk_spacing"]
+    assert sp2["zh_num_spaced"] == 0 and sp2["zh_en_spaced"] == 0
+    assert sp2["unit_spaced"] == sp1["unit_spaced"]
+    assert sp2["thousands_spaced"] == 2
+    assert json.loads(res_a2.stdout)["format"]["package"]["reference_fields"]["zotero_item"] == 1

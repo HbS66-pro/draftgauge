@@ -595,6 +595,55 @@ def audit_format(path: Path):
     else:
         add(f"  表格内符号 '{arrow}'：无")
 
+    # Plain-text suspected sub/superscripts (read-only hint only; never auto-fixed)
+    # Also report CJK <-> digit/ASCII manual spacing ("Pangu" whitespace) vs GB unit spacing.
+    cjk_sp_stats = {
+        "zh_num_spaced": 0,
+        "zh_num_tight": 0,
+        "zh_en_spaced": 0,
+        "zh_en_tight": 0,
+        "unit_spaced": 0,
+        "unit_tight": 0,
+        "thousands_spaced": 0,
+    }
+    head_strip_e = re.compile(r"^(?:摘\s+要：|(?:图|表)\s*\d+\s+|\d+(?:\.\d+)*\s+)")
+    unit_pat_e = r"(?:mm|cm|km|μm|µm|nm|kW|MW|kg|r/min|min|t/h|g/cm|g/t|kg/t|kW·h|m/s|h|d|t|A|J|N|V|W|s|m)(?=[^A-Za-z]|$)"
+    sp_texts = []
+    in_refs_sp = False
+    for p in doc.paragraphs:
+        pt = p.text.strip()
+        if REF_HEAD_RE.match(pt):
+            in_refs_sp = True
+            continue
+        if in_refs_sp or not pt:
+            continue
+        if re.match(r"^(?:DOI|Fig\.?|Figure|Table|Abstract|Key\s*words?)\b", pt, re.I):
+            continue
+        if re.search(r"[\u4e00-\u9fff]", pt) and not re.search(r"\b\d{6}\b", pt):
+            sp_texts.append(head_strip_e.sub("", pt))
+    for tb in doc.tables:
+        for row in tb.rows:
+            for c in row.cells:
+                for p in c.paragraphs:
+                    pt = p.text.strip()
+                    if pt and re.search(r"[\u4e00-\u9fff]", pt):
+                        sp_texts.append(pt)
+    if sp_texts:
+        joined_sp = "\n".join(sp_texts)
+        cjk_sp_stats["zh_num_spaced"] = len(re.findall(r"[\u4e00-\u9fff] [0-9]|[0-9] [\u4e00-\u9fff]", joined_sp))
+        cjk_sp_stats["zh_num_tight"] = len(re.findall(r"[\u4e00-\u9fff][0-9]|[0-9][\u4e00-\u9fff]", joined_sp))
+        cjk_sp_stats["zh_en_spaced"] = len(re.findall(r"[\u4e00-\u9fff] [A-Za-z]|[A-Za-z] [\u4e00-\u9fff]", joined_sp))
+        cjk_sp_stats["zh_en_tight"] = len(re.findall(r"[\u4e00-\u9fff][A-Za-z]|[A-Za-z][\u4e00-\u9fff]", joined_sp))
+        cjk_sp_stats["unit_spaced"] = len(re.findall(rf"\d {unit_pat_e}", joined_sp))
+        cjk_sp_stats["unit_tight"] = len(re.findall(rf"\d{unit_pat_e}", joined_sp))
+        cjk_sp_stats["thousands_spaced"] = len(re.findall(r"\d \d{3}\b", joined_sp))
+    add(
+        f"  中西文/数字手动空格：汉字↔数字 {cjk_sp_stats['zh_num_spaced']} 空/{cjk_sp_stats['zh_num_tight']} 紧贴；"
+        f"汉字↔西文 {cjk_sp_stats['zh_en_spaced']} 空/{cjk_sp_stats['zh_en_tight']} 紧贴；"
+        f"数值+单位 {cjk_sp_stats['unit_spaced']} 空/{cjk_sp_stats['unit_tight']} 紧贴（国标留空，勿删）；"
+        f"千位空格 {cjk_sp_stats['thousands_spaced']} 处（国标保留）"
+    )
+
     # Plain-text suspected unformatted sub/superscripts (read-only hint only; never auto-fixed)
     def plain_text_chunks(p_el):
         """Merge adjacent normal (non-field, non-vertAlign) runs so already-formatted H<sub>2</sub>O is never flagged."""
@@ -694,6 +743,7 @@ def audit_format(path: Path):
         "plain_text_script_candidates": plain_script_hits,
         "sections": sections_info,
         "table_grid_warnings": grid_warns,
+        "cjk_spacing": cjk_sp_stats,
     }
     return data, lines
 

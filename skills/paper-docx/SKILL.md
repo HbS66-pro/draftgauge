@@ -38,6 +38,9 @@ description: 中文学术论文的 Word (.docx) 呈现层与容器层工程体�
    # 示例 3：容器层安全清理（删生成器自述、填真实作者、删模板缩略图）
    python <SKILL_DIR>/scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
        --fix-provenance --author "真实作者姓名" --yes
+
+   # 示例 4：清理中西文/数字间的手动“盘古之白”空格（保留单位与千位空格、域与参考文献）
+   python <SKILL_DIR>/scripts/docx_fix.py manuscript.docx --backup-dir ./bak_sp --fix-cjk-spacing --yes
    ```
    每次写盘后脚本会自动做 **ECMA-376 `w:pPr`/`w:rPr` 元素顺序重排**，避免严格校验器报 Schema 错误。
 5. **四项自动验收（任一项异常立即用备份回滚）**：

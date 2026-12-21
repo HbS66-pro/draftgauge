@@ -70,6 +70,7 @@ GENERATOR_LIB = [
 ]
 
 REF_RE = re.compile(r"^\[\d+\]")
+REF_HEAD_RE = re.compile(r"^\s*(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
 HEAD_RE = re.compile(r"^(\d+(?:\.\d+)*)\s*[、.．]?\s*\S")
 CAP_RE = re.compile(r"^(图|表|Fig\.?|Table)\s*\d", re.I)
 FRONT_RE = re.compile(
@@ -78,6 +79,11 @@ FRONT_RE = re.compile(
     r"参考文献|References|致\s*谢)",
     re.I,
 )
+_CJK_CH = r"[\u4e00-\u9fff]"
+_CJK_RIGHT = r"[0-9A-Za-zΦφμµρλΓΩ]"
+_CJK_LEFT = r"[0-9A-Za-z%°℃ΦφμµρλΓΩ]"
+_CJK_PROT_PREFIX_RE = re.compile(r"^(?:摘\s+要：|(?:图|表)\s*\d+\s+|\d+(?:\.\d+)*\s+)")
+_SKIP_CJK_SPACE_RE = re.compile(r"^(?:DOI|Fig\.?|Figure|Table|Abstract|Key\s*words?)\b", re.I)
 
 PPR_ORDER = [
     "pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl",
@@ -315,6 +321,132 @@ def fix_encoding(doc, dry: bool, log: list):
     return changed
 
 
+def _is_cjk_ascii_boundary(prev_ch: str, next_str: str) -> bool:
+    if not prev_ch or not next_str:
+        return False
+    n0 = next_str[0]
+    n1 = next_str[1] if len(next_str) > 1 else ""
+    if re.match(_CJK_CH, prev_ch):
+        if re.match(_CJK_RIGHT, n0) or (n0 in "+-" and n1.isdigit()):
+            return True
+    if re.match(_CJK_LEFT, prev_ch) and re.match(_CJK_CH, n0):
+        return True
+    return False
+
+
+def _clean_cjk_spaces_in_para(p_el, dry: bool) -> int:
+    """Remove single ASCII spaces at CJK <-> digit/ASCII/Greek boundaries outside Word fields.
+
+    Preserves GB unit spaces (e.g. '530 kW'), thousands spaces ('6 357'), heading/caption numbering,
+    proofErr-split runs, all rPr formatting, and non-text structural runs.
+    """
+    segments = []
+    cur_seg = []
+    depth = 0
+    for child in p_el:
+        if child.tag == W + "r":
+            fc = child.find(W + "fldChar")
+            if fc is not None:
+                ftype = fc.get(W + "fldCharType")
+                if ftype == "begin":
+                    depth += 1
+                    if cur_seg:
+                        segments.append(cur_seg)
+                        cur_seg = []
+                elif ftype == "end":
+                    depth = max(0, depth - 1)
+                continue
+            if depth > 0 or child.find(W + "instrText") is not None:
+                if cur_seg:
+                    segments.append(cur_seg)
+                    cur_seg = []
+                continue
+            ts = child.findall(W + "t")
+            if ts:
+                has_break = any(child.find(W + tg) is not None for tg in ("tab", "br", "cr", "drawing"))
+                if has_break and cur_seg:
+                    segments.append(cur_seg)
+                    cur_seg = []
+                cur_seg.extend(ts)
+        elif child.tag in (W + "proofErr", W + "bookmarkStart", W + "bookmarkEnd", W + "pPr"):
+            continue
+        else:
+            if cur_seg:
+                segments.append(cur_seg)
+                cur_seg = []
+    if cur_seg:
+        segments.append(cur_seg)
+
+    all_ts = [t for seg in segments for t in seg]
+    if not all_ts:
+        return 0
+    full_txt = "".join(t.text or "" for t in all_ts)
+    m_prot = _CJK_PROT_PREFIX_RE.match(full_txt)
+    prot_len = m_prot.end() if m_prot else 0
+
+    removed = 0
+    pos_global = 0
+    for seg in segments:
+        chars_info = []
+        for el in seg:
+            txt = el.text or ""
+            for li, ch in enumerate(txt):
+                chars_info.append((el, li, ch, pos_global < prot_len))
+                pos_global += 1
+        drop_by_el = {}
+        n = len(chars_info)
+        for i, (el, li, ch, prot) in enumerate(chars_info):
+            if prot or ch != " ":
+                continue
+            if (i > 0 and chars_info[i - 1][2] == " ") or (i + 1 < n and chars_info[i + 1][2] == " "):
+                continue
+            prev_ch = chars_info[i - 1][2] if i > 0 else ""
+            next_str = "".join(chars_info[j][2] for j in range(i + 1, min(n, i + 3)))
+            if _is_cjk_ascii_boundary(prev_ch, next_str):
+                drop_by_el.setdefault(el, set()).add(li)
+                removed += 1
+        if not dry and drop_by_el:
+            for el, idxs in drop_by_el.items():
+                txt = el.text or ""
+                new_txt = "".join(c for i, c in enumerate(txt) if i not in idxs)
+                el.text = new_txt
+                if new_txt and (new_txt[0] == " " or new_txt[-1] == " "):
+                    el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    return removed
+
+
+def fix_cjk_spacing(doc, dry: bool, log: list) -> int:
+    """Clean manual Pangu spaces in Chinese prose & tables while skipping refs, EN captions, and metadata."""
+    total_para = total_tbl = 0
+    in_refs = False
+    first_seen = False
+    for i, p in enumerate(doc.paragraphs):
+        pt = p.text.strip()
+        if not pt:
+            continue
+        if REF_HEAD_RE.match(pt):
+            in_refs = True
+            continue
+        if in_refs:
+            continue
+        if not first_seen:
+            first_seen = True
+            continue  # skip document title
+        if _SKIP_CJK_SPACE_RE.match(pt) or re.search(r"\b\d{6}\b", pt):
+            continue
+        if not re.search(_CJK_CH, pt):
+            continue
+        total_para += _clean_cjk_spaces_in_para(p._element, dry)
+    for tb in doc.tables:
+        for row in tb.rows:
+            for c in row.cells:
+                for p in c.paragraphs:
+                    if re.search(_CJK_CH, p.text):
+                        total_tbl += _clean_cjk_spaces_in_para(p._element, dry)
+    log.append(f"  正文删除 {total_para} 处，表格删除 {total_tbl} 处（已保留单位空格、千位空格、域内文字、标题/题注编号、参考文献与英文段落）")
+    return total_para + total_tbl
+
+
 def set_run_font(run, cn, latin, size_pt=None, bold=None):
     rPr = run.find(qn("w:rPr"))
     if rPr is None:
@@ -513,6 +645,7 @@ def build_parser():
     ap.add_argument("--backup-dir", required=True, help="Mandatory directory to store pre-edit backup & log")
     ap.add_argument("--preset", choices=("p1", "p2"), default="p1", help="Typography preset (p1=journal, p2=thesis)")
     ap.add_argument("--fix-encoding", action="store_true")
+    ap.add_argument("--fix-cjk-spacing", action="store_true", help="Remove manual spaces between CJK and digits/ASCII (preserves GB unit & thousands spaces)")
     ap.add_argument("--body", action="store_true")
     ap.add_argument("--headings", action="store_true")
     ap.add_argument("--captions", action="store_true")
@@ -585,12 +718,17 @@ def main():
     counts0 = {t: len(list(doc.element.body.iter(W + t))) for t in ("tab", "br", "drawing", "r")}
     fld0 = count_fields(doc.element.body.xml)
 
-    did_doc_edit = any([a.fix_encoding, a.body, a.headings, a.captions, a.table_text, a.refs, a.page_number])
+    did_doc_edit = any([a.fix_encoding, a.fix_cjk_spacing, a.body, a.headings, a.captions, a.table_text, a.refs, a.page_number])
 
     if a.fix_encoding:
         log.append("【编码规范化】" + ("（dry-run）" if dry else ""))
         ch = fix_encoding(doc, dry, log)
         log.append(f"  合计命中：{dict(ch)}")
+
+    if a.fix_cjk_spacing:
+        log.append("【中西文/数字空格清理】" + ("（dry-run）" if dry else ""))
+        rm_n = fix_cjk_spacing(doc, dry, log)
+        log.append(f"  合计清理：{rm_n} 处")
 
     if a.body:
         n = 0

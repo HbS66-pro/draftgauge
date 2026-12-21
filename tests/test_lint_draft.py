@@ -219,3 +219,39 @@ def test_lint_v032_short_expl_parens_signposting_and_drift(tmp_path: Path):
 
     # Cross-disciplinary drift watch term caught
     assert any("口径" in x["match"] for x in f["term_exempt_watch"])
+
+
+def test_lint_v033_cjk_spacing_detection_and_unit_exemption(tmp_path: Path):
+    draft_spaced = tmp_path / "spaced.md"
+    draft_spaced.write_text(
+        "# 1 引言\n\n"
+        "试验中约 85% 的能耗被浪费，采用 DEM 模拟分析表明功率由 6 357 kW 降至 5 460 kW，"
+        "在 30% 充填率下产率提高 5.24 个百分点，使用 30 mm 瓷球与 20 mm 钢球进行对比。"
+        "结果表明 Li 等[1]的结论与 43 d 实测数据及 1.00 g/cm3 估算一致。\n",
+        encoding="utf-8",
+    )
+    res_s = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft_spaced), "--json"])
+    assert res_s.returncode == 0, res_s.stderr
+    ds = json.loads(res_s.stdout)
+    assert ds["telemetry"]["cjk_spacing_flag"] is True
+    assert ds["telemetry"]["cjk_num_spaced"] >= 8
+    assert ds["telemetry"]["cjk_en_spaced"] >= 3
+    assert ds["findings"]["cjk_spacing_hints"]
+
+    # Clean Chinese draft keeping GB unit spaces & thousands spaces must NOT trigger cjk_spacing_flag
+    draft_clean = tmp_path / "clean.md"
+    draft_clean.write_text(
+        "# 1 引言\n\n"
+        "试验中约85%的能耗被浪费，采用DEM模拟分析表明功率由6 357 kW降至5 460 kW，"
+        "在30%充填率下产率提高5.24个百分点，使用30 mm瓷球与20 mm钢球进行对比。"
+        "结果表明Li等[1]的结论与43 d实测数据一致。\n",
+        encoding="utf-8",
+    )
+    res_c = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft_clean), "--json"])
+    assert res_c.returncode == 0, res_c.stderr
+    dc = json.loads(res_c.stdout)
+    assert dc["telemetry"]["cjk_spacing_flag"] is False
+    assert dc["telemetry"]["cjk_num_spaced"] == 0
+    assert dc["telemetry"]["cjk_en_spaced"] == 0
+    assert dc["telemetry"]["unit_spaced"] >= 4
+    assert not dc["findings"]["cjk_spacing_hints"]
