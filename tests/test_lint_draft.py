@@ -255,3 +255,109 @@ def test_lint_v033_cjk_spacing_detection_and_unit_exemption(tmp_path: Path):
     assert dc["telemetry"]["cjk_en_spaced"] == 0
     assert dc["telemetry"]["unit_spaced"] >= 4
     assert not dc["findings"]["cjk_spacing_hints"]
+
+
+def test_lint_v040_lexicon_active_and_small_corpus_guard(tmp_path: Path):
+    profile = tmp_path / "domain-profile.md"
+    profile.write_text("# 测试画像\n", encoding="utf-8")
+
+    # Case 1: active lexicon (>=20 papers), auto-discovered next to --profile
+    lex_active = tmp_path / "domain_lexicon.json"
+    lex_active.write_text(
+        json.dumps({
+            "meta": {
+                "source_name": "synthetic_corpus",
+                "zh_paper_count": 25,
+                "total_zh_chars": 100000,
+                "generated_at": "2026-12-22",
+                "tokenizer": "jieba",
+                "min_df": 3,
+                "sentence_length_stats": {"count": 1000, "median": 50, "p75": 74, "p90": 104, "p95": 127, "p98": 156},
+            },
+            "terms_df": {"处理能力": 10, "矿浆密度": 12, "颗粒床": 5},
+            "low_df_terms": {"服役": 1, "产能": 2},
+            "collocations_df": {"降低能耗": 8},
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    draft = tmp_path / "lex_draft.md"
+    draft.write_text(
+        "# 2 结果与讨论\n\n"
+        "在单质瓷球的产能补偿方面，提升条顶部磨损快于谷部，服役前期颗粒床稳定，可维持磨机处理能力与矿浆密度。\n",
+        encoding="utf-8",
+    )
+    res_a = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--profile", str(profile), "--json"])
+    assert res_a.returncode == 0, res_a.stderr
+    da = json.loads(res_a.stdout)
+    assert da["telemetry"]["lexicon_status"] == "active"
+    assert da["telemetry"]["long_sent_threshold"] == 127
+    z_matches = [x["match"] for x in da["findings"]["lexicon_zero_df"]]
+    assert any("产能补偿" in m for m in z_matches)
+    assert any("谷部" in m for m in z_matches)
+    assert any("服役" in m for m in z_matches)
+    # Term with corpus DF >= 2 MUST be exempted automatically
+    assert not any("颗粒床" in m for m in z_matches)
+    assert not any("处理能力" in m or "矿浆密度" in m for m in z_matches)
+
+    # Case 2: too few papers (<20) must skip zero/low-DF checks
+    lex_small = tmp_path / "small_lexicon.json"
+    lex_small.write_text(
+        json.dumps({
+            "meta": {"source_name": "tiny", "zh_paper_count": 19, "min_df": 3, "sentence_length_stats": {}},
+            "terms_df": {"处理能力": 5},
+            "low_df_terms": {},
+            "collocations_df": {},
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    res_s = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--lexicon", str(lex_small), "--json"])
+    assert res_s.returncode == 0, res_s.stderr
+    ds = json.loads(res_s.stdout)
+    assert ds["telemetry"]["lexicon_status"] == "skipped_too_few_papers"
+    assert ds["findings"]["lexicon_zero_df"] == []
+
+
+def test_lint_v040_syntax_bare_en_and_p95_long_sentence(tmp_path: Path):
+    draft = tmp_path / "syntax_draft.md"
+    draft.write_text(
+        "# 3 机理分析\n\n"
+        "在以陶瓷介质作对照基准的同时发展出梯度混合方案。\n"
+        "由于传统磨机能量利用效率普遍偏低，球磨石英时约85%的输入能量未被有效利用，导致磨矿能耗通常占总电耗的30%至75%。\n"
+        "由于筒壁较厚、常规射线衰减较强，且矿浆阻力与翻搅并存，如何直接观测内部真实分布仍是一个值得深入的课题。\n"
+        "由于矿石硬度较高，且给料粒度偏粗，因此需要提高冲击能量以保证破碎效率。\n"
+        "旋转筒模拟显示构型由S-core转变为Core-and-band，但随后引入小轻聚心构型（S-core）与CFD-DEM模拟及Hertz-Mindlin模型对比并记录S-D指数。\n"
+        "已有报道表明，某铁矿二段球磨采用混合介质后，产品细度达到83.51%，运行功率降低41.01%，吨精矿电耗降低54.93%，取得了较好节能效果。\n"
+        "考虑到工业球磨机通常运行在高浓度非牛顿矿浆环境中，且矿物力学性质和衬板提升条几何形貌会随运行时间发生演变，后续研究可在现有工作基础上采用分尺度耦合思路，先在小尺度试验与流固耦合模拟中定量标定矿浆黏度、矿浆池阻尼及矿物破碎阈值对碰撞能谱的修正规律，再将修正后的能谱引入群体平衡模型以预测产品粒度变化。\n",
+        encoding="utf-8",
+    )
+    res = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--json"])
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    f = data["findings"]
+    assert data["telemetry"]["long_sent_threshold"] == 120
+
+    # AI compression pack
+    assert len(f["ai_compression_packs"]) == 1
+    assert "的同时" in f["ai_compression_packs"][0]["match"]
+
+    # Causal breaks: bare numeric middle clause + missing connector caught; normal "由于...因此..." exempted
+    assert len(f["causal_breaks"]) == 2
+    assert any("量化分句" in x["match"] for x in f["causal_breaks"])
+    assert any("缺因果连词" in x["match"] for x in f["causal_breaks"])
+
+    # Bare English hyphenated terms: S-core & Core-and-band caught once; CFD-DEM, Hertz-Mindlin, S-D exempted
+    bare_matches = [x["match"] for x in f["bare_en_terms"]]
+    assert "S-core" in bare_matches
+    assert "Core-and-band" in bare_matches
+    assert not any(t in bare_matches for t in ("CFD-DEM", "Hertz-Mindlin", "S-D"))
+
+    # Super long sentence: ~67-char 4-comma sentence exempted; ~140-char 4-comma no-semicolon sentence caught
+    assert len(f["super_long_sentences"]) == 1
+    assert "字 / " in f["super_long_sentences"][0]["match"]
+
+    # Explicit override --long-sent-chars 160 hides the ~140-char sentence
+    res_ov = run_cmd([sys.executable, str(LINT_SCRIPT), str(draft), "--long-sent-chars", "160", "--json"])
+    assert res_ov.returncode == 0, res_ov.stderr
+    dov = json.loads(res_ov.stdout)
+    assert dov["telemetry"]["long_sent_threshold"] == 160
+    assert dov["findings"]["super_long_sentences"] == []

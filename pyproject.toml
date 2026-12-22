@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "draftgauge"
-version = "0.3.3"
+version = "0.4.0"
 description = "Two gauges for academic manuscripts: literature-calibrated language profiling + deterministic DOCX presentation and provenance auditing."
 readme = "README.md"
 license = { text = "MIT" }
@@ -20,6 +20,9 @@ pdf = [
 ]
 pdf-lite = [
     "pypdf>=4.0.0",
+]
+lexicon = [
+    "jieba>=0.42.1",
 ]
 dev = [
     "pytest>=7.0.0",

@@ -19,6 +19,11 @@ What it checks (mechanical, deterministic, locatable):
      review signposting ("基于此/下文…/首先…进而…随后…最后/句首例如"), and high-frequency "亦" density.
   9. Empirical convention & citation-style telemetry aligned with corpus_stats.py
      (narrative vs. parenthetical citations, diameter symbols, unit/pct/temp spacing, ranges).
+ 10. Domain lexicon verification & Chinese technical syntax checks (v0.4.0, C-level):
+     optional --lexicon (auto-discovered next to --profile, requires >=20 Chinese papers)
+     for zero/low-DF calque & coined-compound hints, AI prepositional compression packs,
+     causal-spine breaks, bare hyphenated English terms, and P95+ extreme-tail overloaded
+     sentences (> max(120, lexicon P95) chars, >=4 commas, no semicolon).
 
 What it deliberately NEVER does (per references/guardrails.md):
   - Never outputs an "AI probability" or pass/fail score.
@@ -26,13 +31,14 @@ What it deliberately NEVER does (per references/guardrails.md):
   - Never auto-rewrites text.
 
 Usage:
-    python lint_draft.py draft.md [--profile domain-profile.md] [--json] [--out lint_report.md]
-    python lint_draft.py manuscript.docx [--profile domain-profile.md]
+    python lint_draft.py draft.md [--profile domain-profile.md] [--lexicon domain_lexicon.json] [--json] [--out lint_report.md]
+    python lint_draft.py manuscript.docx [--profile domain-profile.md] [--lexicon domain_lexicon.json]
 """
 import argparse
 import json
 import re
 import sys
+import warnings
 from collections import Counter
 from pathlib import Path
 
@@ -166,6 +172,227 @@ SENT_PERIOD_SPLIT_RE = re.compile(r"(?<=[。！？\n])")
 REF_SECTION_RE = re.compile(r"^\s*(?:#{1,3}\s*)?(?:参\s*考\s*文\s*献|references)\s*[:：]?\s*$", re.I)
 SENT_SPLIT_RE = re.compile(r"(?<=[。！？；\n])")
 CLAUSE_SPLIT_RE = re.compile(r"[，,；;：:。！？\n|]+")
+
+# --- v0.4.0 domain lexicon verification & Chinese technical syntax checks (C-level) ---
+CJK_ONLY_RE = re.compile(r"^[\u4e00-\u9fff]+$")
+HEADING_OR_META_LINE_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*|\d+(?:\.\d+)*\s+|Fig\.?|Figure|Table|DOI|Abstract|Key\s*words|"
+    r"Foundation|Corresponding|（\s*\d+\s*[\.、]|\(\s*\d+\s*[\.、])",
+    re.I,
+)
+CALQUE_WATCH_TERMS = (
+    "谷部", "趾部", "肩部", "脚部", "服役", "分异", "产能补偿", "能量赤字",
+    "效能衰减", "鲁棒性", "范式", "解耦", "表征维度", "粒度谱", "颗粒床",
+)
+COMPOUND_NOISE_WORDS = {
+    "灰色", "阴影", "感觉", "方面", "问题", "情况", "过程", "结果", "研究", "分析",
+    "方法", "试验", "实验", "工作", "文献", "论文", "模型", "系统", "结构", "关系",
+    "效果", "条件", "参数", "指标", "数据", "比例", "程度", "水平", "状态", "现象",
+    "规律", "特征", "特点", "影响", "变化", "作用", "机制", "机理", "方式", "手段",
+    "能力", "效率", "性能", "质量", "数量", "时间", "空间", "方向", "位置", "表面",
+    "内部", "外部", "局部", "整体", "常规", "传统", "典型", "工业", "现场", "实际",
+    "理论", "数值", "物理", "化学", "机械", "工程", "技术", "工艺", "设备", "材料",
+    "产品", "样品", "试样", "颗粒", "分布", "行为", "特性", "范围", "阶段", "周期",
+    "大小", "高低", "前后", "左右", "上下", "内外", "不同", "相同", "主要", "次要",
+}
+BUILTIN_COMPOUND_SLOT_RE = re.compile(r"的([\u4e00-\u9fff]{4})(?:方面|问题|机制|过程|效应|阶段)")
+
+AI_PACK_RE = re.compile(
+    r"在以[^，。；\n]{1,18}作[^，。；\n]{1,14}的同时"
+    r"|在[^，。；\n]{1,22}基础上[^，。；\n]{1,18}的同时"
+    r"|在[^，。；\n]{1,18}的同时[^，。；\n]{0,6}又?进一步(?:实现|完成|发展出|构建)"
+    r"|以[^，。；\n]{1,16}为(?:基准|前提|依托)的同时"
+)
+CAUSAL_START_RE = re.compile(r"^(?:由于|因为)")
+CAUSAL_CONN_RE = re.compile(r"因此|所以|故|导致|使得|造成|引发|从而|致使|进而|因而|促使|引起|带来|产生|出现|成为")
+CAUSAL_MID_INTRO_RE = re.compile(r"例如|比如|如|且|并|同时|而|但|导致|使得|造成|引发|从而|致使")
+
+BARE_EN_HYPHEN_RE = re.compile(r"(?<![A-Za-z0-9/])([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)+)(?![A-Za-z0-9\-/])")
+ALL_CAPS_CHAIN_RE = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$")
+PROPER_PAIR_RE = re.compile(r"^[A-Z][a-z]{2,}-[A-Z][a-z]{2,}$")
+BENIGN_HYPHEN_EN = {
+    "e-mail", "email", "x-ray", "t-test", "p-value", "f-test", "u-test",
+    "co-occurrence", "3d-printed", "non-newtonian", "semi-autogenous",
+}
+EN_GLOSS_DEF_RE = re.compile(r"[\u4e00-\u9fff][（(]([A-Za-z][A-Za-z0-9\- ]{1,30})[）)]")
+CN_TERM_HEAD_RE = re.compile(r"(?:构型|模型|法|机制|指数|模式|状态|结构|效应|公式|曲线|区域|现象)\s*$")
+
+
+def load_jieba_posseg(mode: str = "auto"):
+    """Load optional jieba + posseg quietly; return (tok_name, jieba_mod, pseg_mod)."""
+    if mode in ("auto", "jieba"):
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=UserWarning)
+                import jieba
+                import jieba.posseg as pseg
+                jieba.setLogLevel(60)
+            return "jieba", jieba, pseg
+        except ImportError:
+            if mode == "jieba":
+                raise RuntimeError("jieba is not installed. Install via: pip install jieba")
+    return "builtin", None, None
+
+
+def load_lexicon(lexicon_path: Path):
+    """Read domain_lexicon.json (strictly read-only)."""
+    if not lexicon_path or not lexicon_path.is_file():
+        return None
+    obj = json.loads(lexicon_path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        return None
+    return obj
+
+
+def _is_prose_line_for_v040(text: str) -> bool:
+    s = text.strip()
+    if not s or HEADING_OR_META_LINE_RE.match(s) or META_COLON_LINE_RE.match(s) or EN_CAPTION_LINE_RE.match(s):
+        return False
+    if (s.startswith("（") and s.endswith("）") and "（" not in s[1:-1]) or (
+        s.startswith("(") and s.endswith(")") and "(" not in s[1:-1]
+    ):
+        return False
+    return len(CJK_RE.findall(s)) >= 10
+
+
+def find_lexicon_zero_df(
+    text: str,
+    df_lookup: dict,
+    zh_n: int,
+    jieba_mod=None,
+    pseg_mod=None,
+) -> list:
+    """Detect corpus-unverified calques (DF<=1) and rare-building-block 4-char coined compounds (DF=0)."""
+    hits = []
+    seen = set()
+
+    # (a) Corpus-verified calque / literal-translation watch (automatically exempted if DF >= 2)
+    for cw in CALQUE_WATCH_TERMS:
+        pos = text.find(cw)
+        if pos != -1:
+            df = int(df_lookup.get(cw, 0))
+            if df <= 1 and cw not in seen:
+                seen.add(cw)
+                hits.append((
+                    f"{cw} (DF={df}/{zh_n})",
+                    make_snippet(text, pos, pos + len(cw), 18),
+                ))
+
+    # (b) Rare-building-block 4-char coined compounds (DF == 0)
+    if jieba_mod is not None and pseg_mod is not None:
+        toks = list(pseg_mod.cut(text))
+        for i in range(len(toks) - 1):
+            w1, f1 = toks[i].word, toks[i].flag
+            w2, f2 = toks[i + 1].word, toks[i + 1].flag
+            if not (CJK_ONLY_RE.match(w1) and CJK_ONLY_RE.match(w2)):
+                continue
+            if len(w1) != 2 or len(w2) != 2:
+                continue
+            if f1 not in ("n", "vn") or f2 not in ("n", "vn"):
+                continue
+            if w1 in COMPOUND_NOISE_WORDS or w2 in COMPOUND_NOISE_WORDS:
+                continue
+            if w2[-1] in ("于", "在", "为", "了", "着", "过", "的", "地", "得", "需", "则", "会"):
+                continue
+            comp = w1 + w2
+            if comp in seen:
+                continue
+            if (
+                int(df_lookup.get(comp, 0)) == 0
+                and int(jieba_mod.dt.FREQ.get(comp, 0)) == 0
+                and min(int(df_lookup.get(w1, 0)), int(df_lookup.get(w2, 0))) == 0
+                and max(int(df_lookup.get(w1, 0)), int(df_lookup.get(w2, 0))) <= 2
+            ):
+                seen.add(comp)
+                pos = text.find(comp)
+                hits.append((
+                    f"{comp} (DF=0/{zh_n})",
+                    make_snippet(text, pos if pos >= 0 else 0, (pos if pos >= 0 else 0) + len(comp), 18),
+                ))
+    else:
+        for m in BUILTIN_COMPOUND_SLOT_RE.finditer(text):
+            comp = m.group(1)
+            w1, w2 = comp[:2], comp[2:]
+            if comp in seen or w1 in COMPOUND_NOISE_WORDS or w2 in COMPOUND_NOISE_WORDS:
+                continue
+            if (
+                int(df_lookup.get(comp, 0)) == 0
+                and min(int(df_lookup.get(w1, 0)), int(df_lookup.get(w2, 0))) == 0
+                and max(int(df_lookup.get(w1, 0)), int(df_lookup.get(w2, 0))) <= 2
+            ):
+                seen.add(comp)
+                hits.append((
+                    f"{comp} (DF=0/{zh_n})",
+                    make_snippet(text, m.start(1), m.end(1), 18),
+                ))
+
+    return hits
+
+
+def find_causal_breaks(text: str) -> list:
+    """Flag '由于/因为...' sentences missing a causal connector or interrupted by a bare numeric clause."""
+    hits = []
+    for sent in SENT_SPLIT_RE.split(text):
+        s = sent.strip()
+        if not s or not CAUSAL_START_RE.match(s):
+            continue
+        clauses = re.split(r"[，,]", s)
+        if len(clauses) < 3:
+            continue
+        if not CAUSAL_CONN_RE.search(s):
+            hits.append(("缺因果连词收口", s[:85] + ("…" if len(s) > 85 else "")))
+        elif re.search(r"\d", clauses[1]) and not CAUSAL_MID_INTRO_RE.search(clauses[1]):
+            hits.append(("中间插入无引导量化分句", s[:85] + ("…" if len(s) > 85 else "")))
+    return hits
+
+
+def find_bare_en_terms(text: str, defined_en: set) -> list:
+    """Flag hyphenated English terms introduced in Chinese prose before any Chinese gloss."""
+    gloss_positions = [
+        (dm.start(1), dm.group(1).strip().lower())
+        for dm in EN_GLOSS_DEF_RE.finditer(text)
+    ]
+    g_idx = 0
+    hits = []
+    for m in BARE_EN_HYPHEN_RE.finditer(text):
+        pos = m.start()
+        while g_idx < len(gloss_positions) and gloss_positions[g_idx][0] <= pos:
+            defined_en.add(gloss_positions[g_idx][1])
+            g_idx += 1
+        term = m.group(1)
+        tl = term.lower()
+        if tl in defined_en or tl in BENIGN_HYPHEN_EN:
+            continue
+        if ALL_CAPS_CHAIN_RE.match(term) or PROPER_PAIR_RE.match(term):
+            continue
+        before_ch = text[pos - 1] if pos > 0 else ""
+        after_ch = text[m.end()] if m.end() < len(text) else ""
+        if before_ch in "(（" and after_ch in ")）":
+            defined_en.add(tl)
+            continue
+        if CN_TERM_HEAD_RE.search(text[:pos]):
+            defined_en.add(tl)
+            continue
+        hits.append((term, make_snippet(text, pos, m.end(), 18)))
+    while g_idx < len(gloss_positions):
+        defined_en.add(gloss_positions[g_idx][1])
+        g_idx += 1
+    return hits
+
+
+def find_super_long_sentences(text: str, threshold: int) -> list:
+    """Flag ONLY extreme-tail overloaded sentences (> threshold chars, >=4 commas, no semicolon)."""
+    hits = []
+    for sent in SENT_PERIOD_SPLIT_RE.split(text):
+        s = sent.strip()
+        if not s or len(CJK_RE.findall(s)) < 15:
+            continue
+        L = len(s)
+        cc = s.count("，") + s.count(",")
+        has_semi = ("；" in s) or (";" in s)
+        if L > threshold and cc >= 4 and not has_semi:
+            hits.append((f"{L}字 / {cc}逗（阈值>{threshold}）", s[:85] + ("…" if L > 85 else "")))
+    return hits
 
 
 def find_prose_colons(text: str):
@@ -356,7 +583,19 @@ def extract_profile_hints(profile_path: Path) -> list:
     return hints
 
 
-def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: list):
+def lint_units(
+    units: list,
+    refs_skipped: int,
+    source_name: str,
+    profile_hints: list,
+    lexicon: dict = None,
+    lexicon_path_name: str = "",
+    min_lexicon_papers: int = 20,
+    long_sent_chars: int = None,
+    tok_name: str = "builtin",
+    jieba_mod=None,
+    pseg_mod=None,
+):
     findings = {
         "arrow_numeric": [],
         "encoding_symbols": [],
@@ -373,8 +612,37 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "heavy_parens": [],
         "yi_occurrences": [],
         "cjk_spacing_hints": [],
+        "lexicon_zero_df": [],
+        "ai_compression_packs": [],
+        "causal_breaks": [],
+        "bare_en_terms": [],
+        "super_long_sentences": [],
         "narrative_citations": [],
     }
+    lex_meta = (lexicon.get("meta") or {}) if isinstance(lexicon, dict) else {}
+    lex_zh_n = int(lex_meta.get("zh_paper_count", 0)) if lex_meta else 0
+    lex_sent_p95 = int(((lex_meta.get("sentence_length_stats") or {}).get("p95") or 0))
+    if not lexicon:
+        lex_status = "not_provided"
+        df_lookup = {}
+    elif lex_zh_n < min_lexicon_papers:
+        lex_status = "skipped_too_few_papers"
+        df_lookup = {}
+    else:
+        lex_status = "active"
+        df_lookup = {}
+        df_lookup.update(lexicon.get("low_df_terms") or {})
+        df_lookup.update(lexicon.get("terms_df") or {})
+
+    if long_sent_chars is not None:
+        long_sent_threshold = int(long_sent_chars)
+    elif lex_sent_p95 > 0:
+        long_sent_threshold = max(120, lex_sent_p95)
+    else:
+        long_sent_threshold = 120
+
+    defined_en = set()
+
     telemetry = {
         "source": source_name,
         "units_scanned": len(units),
@@ -397,6 +665,11 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
         "cjk_en_tight": 0,
         "yi_count": 0,
         "yi_per_10k": 0.0,
+        "lexicon_path": lexicon_path_name,
+        "lexicon_zh_papers": lex_zh_n,
+        "lexicon_status": lex_status,
+        "lexicon_tokenizer": tok_name,
+        "long_sent_threshold": long_sent_threshold,
         "profile_hints": profile_hints,
     }
 
@@ -561,6 +834,30 @@ def lint_units(units: list, refs_skipped: int, source_name: str, profile_hints: 
                     "loc": loc, "kind": kind, "match": f"{label}: {m.group(0)}", "snippet": make_snippet(text, m.start(), m.end(), 20),
                 })
 
+        # 9. v0.4.0 domain lexicon verification & Chinese technical syntax checks (body prose only)
+        if _is_prose_line_for_v040(text):
+            if lex_status == "active":
+                for match_txt, snip in find_lexicon_zero_df(text, df_lookup, lex_zh_n, jieba_mod, pseg_mod):
+                    findings["lexicon_zero_df"].append({
+                        "loc": loc, "kind": kind, "match": match_txt, "snippet": snip,
+                    })
+            for m in AI_PACK_RE.finditer(text):
+                findings["ai_compression_packs"].append({
+                    "loc": loc, "kind": kind, "match": m.group(0), "snippet": make_snippet(text, m.start(), m.end(), 18),
+                })
+            for reason, snip in find_causal_breaks(text):
+                findings["causal_breaks"].append({
+                    "loc": loc, "kind": kind, "match": reason, "snippet": snip,
+                })
+            for term, snip in find_bare_en_terms(text, defined_en):
+                findings["bare_en_terms"].append({
+                    "loc": loc, "kind": kind, "match": term, "snippet": snip,
+                })
+            for reason, snip in find_super_long_sentences(text, long_sent_threshold):
+                findings["super_long_sentences"].append({
+                    "loc": loc, "kind": kind, "match": reason, "snippet": snip,
+                })
+
     telemetry["diam_symbols"] = dict(telemetry["diam_symbols"].most_common())
     per10k = max(telemetry["cjk_chars"] / 10000.0, 0.0001)
     telemetry["yi_per_10k"] = round(telemetry["yi_count"] / per10k, 2) if telemetry["cjk_chars"] else 0.0
@@ -611,6 +908,9 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         + ("（**偏高**：Word 默认开启中西文自动间距，按需用 `paper-docx --fix-cjk-spacing` 清理，勿删单位与千位空格）" if t["cjk_spacing_flag"] else ""),
         f"- **书面词 `亦` 频率**：正文 {t['yi_count']} 处（{t['yi_per_10k']:.2f} / 万字"
         + ("，**偏高，建议核查是否机械重复**）" if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3 else "）"),
+        f"- **领域词表验词（C 级）**：状态 `{t['lexicon_status']}`"
+        + (f"（`{t['lexicon_path']}`，中文语料 {t['lexicon_zh_papers']} 篇，分词 `{t['lexicon_tokenizer']}`）" if t["lexicon_path"] else "")
+        + f"｜极端超长句阈值：**>{t['long_sent_threshold']} 字且 ≥4 逗号无分号**（仅查 P95+ 逻辑过载，不调节奏）",
         "",
     ]
 
@@ -635,12 +935,17 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
         ("unsupported_degree", "12. 无同句数值/引文的程度修饰词（确认是否有前文数据或检验支撑）"),
         ("guardrail_d_hints", "13. 护栏 D 级腔调线索（仅供参考，服从学术豁免与学科画像）"),
         ("term_exempt_watch", "14. 术语豁免与跨界观察词（真实学科术语一律放过，排查隐喻/跨界汇报词滥用）"),
-        ("narrative_citations", "15. 叙事引用明细（用于自查是否退化为连续人名流水账）"),
+        ("lexicon_zero_df", "15. 语料零/极低频疑似直译或生造词（C 级提示：需核对本领域惯用表达）"),
+        ("ai_compression_packs", "16. AI 介词压缩包句式（C 级提示：拆开时间/基准嵌套）"),
+        ("causal_breaks", "17. 因果主干断裂预警（C 级提示：“由于/因为”缺收口或中插裸数字分句）"),
+        ("bare_en_terms", "18. 裸放连字符英文术语（C 级提示：首次出现建议写“中文意译（英文原名）”）"),
+        ("super_long_sentences", f"19. P95+ 极端过载长句（C 级提示：>{t['long_sent_threshold']} 字且 ≥4 逗号无分号）"),
+        ("narrative_citations", "20. 叙事引用明细（用于自查是否退化为连续人名流水账）"),
     ]
     if t["yi_per_10k"] > 3.0 and t["yi_count"] >= 3:
-        sections.append(("yi_occurrences", "16. 高频书面词 `亦` 明细（>3 次/万字，排查机械重复）"))
+        sections.append(("yi_occurrences", "21. 高频书面词 `亦` 明细（>3 次/万字，排查机械重复）"))
     if t["cjk_spacing_flag"]:
-        sections.append(("cjk_spacing_hints", "17. 中西文/数字间手动“盘古之白”空格（C 级体例观察；保留单位与千位空格）"))
+        sections.append(("cjk_spacing_hints", "22. 中西文/数字间手动“盘古之白”空格（C 级体例观察；保留单位与千位空格）"))
 
     lines.append("## 汇总计数")
     lines.append("")
@@ -671,6 +976,10 @@ def main():
     ap = argparse.ArgumentParser(description="Read-only deterministic linter for Chinese academic drafts (.md/.txt/.docx).")
     ap.add_argument("draft", help="Path to draft file (.md, .txt, or .docx)")
     ap.add_argument("--profile", default=None, help="Optional path to domain-profile.md for side-by-side reference")
+    ap.add_argument("--lexicon", default=None, help="Optional path to domain_lexicon.json (auto-discovered next to --profile if present)")
+    ap.add_argument("--min-lexicon-papers", type=int, default=20, help="Min Chinese papers in lexicon to enable zero/low-DF checks (default: 20)")
+    ap.add_argument("--long-sent-chars", type=int, default=None, help="Override extreme-tail long-sentence threshold (default: max(120, lexicon P95))")
+    ap.add_argument("--tokenizer", choices=["auto", "jieba", "builtin"], default="auto", help="Tokenizer for compound OOV checks (default: auto)")
     ap.add_argument("--max-items", type=int, default=20, help="Max items shown per category in Markdown report (default: 20)")
     ap.add_argument("--json", action="store_true", help="Output JSON")
     ap.add_argument("--out", default=None, help="Write report to file")
@@ -695,7 +1004,43 @@ def main():
         return 1
 
     profile_hints = extract_profile_hints(Path(args.profile)) if args.profile else []
-    result = lint_units(units, refs_skipped, p.name, profile_hints)
+    lex_path = Path(args.lexicon) if args.lexicon else None
+    if lex_path is None and args.profile:
+        candidate = Path(args.profile).parent / "domain_lexicon.json"
+        if candidate.is_file():
+            lex_path = candidate
+    lexicon = None
+    lex_name = ""
+    if lex_path is not None:
+        if not lex_path.is_file():
+            print(f"[lint_draft] Lexicon file not found: {lex_path}", file=sys.stderr)
+            return 1
+        try:
+            lexicon = load_lexicon(lex_path)
+            lex_name = lex_path.name
+        except Exception as exc:
+            print(f"[lint_draft] Failed to read lexicon {lex_path}: {exc}", file=sys.stderr)
+            return 1
+
+    try:
+        tok_name, jieba_mod, pseg_mod = load_jieba_posseg(args.tokenizer)
+    except RuntimeError as exc:
+        print(f"[lint_draft] {exc}", file=sys.stderr)
+        return 1
+
+    result = lint_units(
+        units,
+        refs_skipped,
+        p.name,
+        profile_hints,
+        lexicon=lexicon,
+        lexicon_path_name=lex_name,
+        min_lexicon_papers=args.min_lexicon_papers,
+        long_sent_chars=args.long_sent_chars,
+        tok_name=tok_name,
+        jieba_mod=jieba_mod,
+        pseg_mod=pseg_mod,
+    )
     output = json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_markdown(result, args.max_items)
     if args.out:
         Path(args.out).write_text(output, encoding="utf-8")

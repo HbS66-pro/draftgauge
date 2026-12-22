@@ -30,6 +30,9 @@ pip install python-docx lxml
 # 可选：运行本地 PDF 发现与语料批扫需要（二选一）
 pip install PyMuPDF
 # 或：pip install pypdf
+
+# 可选：更精准的中文领域词表与疑造词抽取（未安装时自动回退内置纯 Python n-gram）
+pip install jieba
 ```
 
 作为 Agent Skill 使用（适用于任何读取 `SKILL.md` 的 Agent）：将 `skills/paper-language/` 和/或 `skills/paper-docx/` 复制或链接到对应 Agent 的 skills 目录即可。
@@ -43,11 +46,11 @@ python scripts/discover_pdfs.py --auto
 # 2. 体检选定目录并挑出 10 篇不同第一作者的精读样本
 python scripts/discover_pdfs.py /path/to/papers --select 10 --exclude-pattern "草稿|draft" --json --out candidates.json
 
-# 3. 对有效中文文献库批量统计学科硬惯例
-python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md
+# 3. 对有效中文文献库批量统计学科硬惯例并产出领域词表（domain_lexicon.json）与句长基线
+python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md --lexicon-out domain_lexicon.json
 
-# 4. 对初稿或修改稿做只读机械体检（支持 .md / .txt / .docx）
-python scripts/lint_draft.py draft.md --profile domain-profile.md --out lint_report.md
+# 4. 对初稿或修改稿做只读机械体检（支持 .md / .txt / .docx；自动发现同目录 domain_lexicon.json）
+python scripts/lint_draft.py draft.md --profile domain-profile.md --lexicon domain_lexicon.json --out lint_report.md
 ```
 
 ### 流程二：投稿前对 `.docx` 稿件做体检与安全修复
@@ -75,8 +78,8 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 | 组件 | 读什么 | 改什么 | 职责 |
 |---|---|---|---|
 | `scripts/discover_pdfs.py` | 本地目录；Zotero sqlite 只读副本；EndNote / NoteExpress / 知网研学 / Mendeley 与下载目录 | 不改原文件（仅 `--out` 输出清单） | 定位本地 PDF，跳过扫描件与超长学位/教材，提醒排除自稿，按不同第一作者推荐精读样本 |
-| `scripts/corpus_stats.py` | 本地 PDF 目录或 `--file-list` 清单 | 不改原文件（仅 `--out` 输出报告） | 批量统计数值变化写法、引文挂载比例、直径/范围符号、单位空格、正文冒号/汉字斜杠/`亦` 基线、一级标题与限定词密度 |
-| `scripts/lint_draft.py` | `.md`、`.txt` 或 `.docx` 草稿（可选 `domain-profile.md`） | 不改原文件（仅 `--out` 输出报告） | 只读草稿体检：数值箭头、伪上下标/异体符、排他断言、百分点口径预警、黑话/元写作泄漏、压缩包括号、汉字斜杠、叙述冒号、`亦` 频率、中西文/数字手动空格与叙事引用占比 |
+| `scripts/corpus_stats.py` | 本地 PDF 目录或 `--file-list` 清单 | 不改原文件（仅 `--out` / `--lexicon-out` 输出） | 批量统计数值变化写法、引文挂载比例、直径/范围符号、单位空格、正文冒号/汉字斜杠/`亦` 基线、一级标题、限定词密度，以及 **DF≥3 领域词表/搭配（可选 `jieba`）与正文单句长度 P50–P98 基线** |
+| `scripts/lint_draft.py` | `.md`、`.txt` 或 `.docx` 草稿（可选 `domain-profile.md` / `domain_lexicon.json`） | 不改原文件（仅 `--out` 输出报告） | 只读草稿体检：数值箭头、伪上下标/异体符、排他断言、百分点口径预警、黑话/元写作泄漏、压缩包括号、汉字斜杠、叙述冒号、`亦` 频率、中西文/数字手动空格，以及 **语料零/极低频疑似直译或生造词（≥20 篇启用）、AI 压缩包句式、因果主干断裂、裸放英文术语与 P95+ 极端过载长句** |
 | `scripts/docx_audit.py` | 单个 `.docx` 或目录 | 不改原文件（仅 `--out` 输出报告） | 只读体检包结构、ECMA-376 顺序、编码符号、排版统一性、体例提示（含中西文/数字手动空格）与 F1–F4 容器元数据 |
 | `scripts/docx_fix.py` | 目标 `.docx` | 写备份与 `fix_log.txt`；仅加 `--yes` 时改写目标 `.docx` | 伪上下标转真 `vertAlign`、同形异码归一化、安全清理中西文/数字手动空格（`--fix-cjk-spacing`，保留单位与千位空格）、P1/P2 排版统一、XML 顺序重排与事实级元数据清理 |
 | `skills/paper-language/` | `SKILL.md` 与 `references/` | 在用户论文目录生成 `domain-profile.md` | 编排跨作者语料提炼、Claim-Evidence Map 证据起草、审稿清单与实测禁令护栏 |

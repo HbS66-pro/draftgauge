@@ -30,6 +30,9 @@ pip install python-docx lxml
 # Optional: needed for local PDF discovery and corpus statistics (pick one)
 pip install PyMuPDF
 # or: pip install pypdf
+
+# Optional: improves Chinese domain lexicon & compound extraction (falls back to built-in n-gram if absent)
+pip install jieba
 ```
 
 To use as agent skills with any agent that reads `SKILL.md`, copy or symlink `skills/paper-language/` and/or `skills/paper-docx/` into your agent's skills directory.
@@ -43,11 +46,11 @@ python scripts/discover_pdfs.py --auto
 # 2. Inspect a directory and select 10 papers from distinct first authors
 python scripts/discover_pdfs.py /path/to/papers --select 10 --exclude-pattern "草稿|draft" --json --out candidates.json
 
-# 3. Measure discipline-wide conventions on the valid corpus
-python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md
+# 3. Measure discipline-wide conventions and export domain_lexicon.json + sentence-length baseline
+python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md --lexicon-out domain_lexicon.json
 
 # 4. Run deterministic read-only text lint on a draft (.md / .txt / .docx)
-python scripts/lint_draft.py draft.md --profile domain-profile.md --out lint_report.md
+python scripts/lint_draft.py draft.md --profile domain-profile.md --lexicon domain_lexicon.json --out lint_report.md
 ```
 
 ### Workflow 2: Audit and fix a `.docx` manuscript before submission
@@ -75,8 +78,8 @@ python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov \
 | Component | Reads | Writes | Purpose |
 |---|---|---|---|
 | `scripts/discover_pdfs.py` | Local directories; read-only copy of Zotero sqlite; EndNote, NoteExpress, CNKI E-Study, Mendeley, and Downloads paths | None (`--out` report only) | Locate reference PDFs, skip scans and oversized books, warn on self-drafts, and select a cross-author reading sample |
-| `scripts/corpus_stats.py` | Local PDF folder or `--file-list` JSON/TXT | None (`--out` report only) | Batch-measure arrow vs. prose numeric changes, citation integration, diameter/range symbols, unit spacing, prose colon/CJK-slash/`亦` baselines, headings, and hedges |
-| `scripts/lint_draft.py` | `.md`, `.txt`, or `.docx` draft (+ optional `domain-profile.md`) | None (`--out` report only) | Read-only linter for numeric arrows, pseudo-scripts/homoglyphs, exclusive claims, percentage-point ambiguity, buzzwords/meta-writing leaks, dense parentheses, CJK slashes, narrative colons, `亦` density, CJK-ASCII/digit spacing, and narrative-citation share |
+| `scripts/corpus_stats.py` | Local PDF folder or `--file-list` JSON/TXT | None (`--out` / `--lexicon-out` only) | Batch-measure arrow vs. prose numeric changes, citation integration, diameter/range symbols, unit spacing, prose colon/CJK-slash/`亦` baselines, headings, hedges, **DF≥3 domain lexicon/collocations (optional `jieba`), and empirical sentence-length P50–P98 baseline** |
+| `scripts/lint_draft.py` | `.md`, `.txt`, or `.docx` draft (+ optional `domain-profile.md` / `domain_lexicon.json`) | None (`--out` report only) | Read-only linter for numeric arrows, pseudo-scripts/homoglyphs, exclusive claims, percentage-point ambiguity, buzzwords/meta-writing leaks, dense parentheses, CJK slashes, narrative colons, `亦` density, CJK-ASCII/digit spacing, **corpus zero/low-DF calque & coined-compound hints (≥20 papers), AI compression packs, causal breaks, bare hyphenated English terms, and P95+ extreme-tail overloaded sentences** |
 | `scripts/docx_audit.py` | `.docx` file or directory | None (`--out` report only) | Read-only audit across package structure, ECMA-376 order, encoding, symbols, typography uniformity, layout conventions (incl. CJK spacing), and F1–F4 provenance |
 | `scripts/docx_fix.py` | `.docx` file | Pre-edit backup + `fix_log.txt`; target `.docx` only with `--yes` | Convert Unicode super/subscripts to Word `vertAlign`, normalize homoglyphs, safely clean CJK-ASCII/digit spaces (`--fix-cjk-spacing`, preserving GB unit & thousands spaces), unify P1/P2 typography, reorder OOXML elements, and perform truthful metadata cleanup |
 | `skills/paper-language/` | `SKILL.md` + `references/` | Project-local `domain-profile.md` (when invoked) | Agent workflow for cross-author style extraction, Claim-Evidence Map drafting, reviewer checklist, and falsified-rule guardrails |
