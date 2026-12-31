@@ -13,7 +13,8 @@ Every inspection and diff script is strictly read-only. Modifying runs require `
 ## What It Solves
 
 - **Generic prompts make your draft sound like an outsider.** Fields differ in symbols, citations, and argument flow. `draftgauge` scans your local PDFs and picks 8–12 papers from distinct first authors. It then builds `domain-profile.md` and `domain_lexicon.json`.
-- **Blind "de-AI" tools damage real academic prose.** Aggressive rewrites strip cautious wording like "may" or "typically." They also miss reviewer red flags like unverified priority claims. `skills/paper-language` enforces an empirical banlist and evidence checks.
+- **Blind "de-AI" tools damage real academic prose.**  
+  Aggressive rewrites strip cautious wording like "may" or "typically." They also miss reviewer red flags like unverified priority claims. `skills/paper-language` blocks those rewrites with an empirical banlist. It also adds evidence checks.
 - **Word files hide defects you cannot spot by eye.** Edited `.docx` drafts often carry pseudo-scripts, homoglyphs, mixed fonts, or leftover comments. `docx_audit.py` and `docx_fix.py` fix these deterministically without harming citation fields.
 - **Learning from manual edits takes tedious copy-pasting.** Manual comparisons drown in citation renumbering and Word markup noise. `diff_revisions.py` outputs a compact, read-only edit table for `.docx`, `.md`, and `.txt` drafts.
 
