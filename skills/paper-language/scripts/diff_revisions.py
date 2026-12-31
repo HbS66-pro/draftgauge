@@ -31,7 +31,7 @@ from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -956,7 +956,15 @@ def compare_files(
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Read-only paragraph/sentence revision differ for academic drafts.")
+    ap = argparse.ArgumentParser(
+        description="Read-only paragraph/sentence revision differ for academic drafts.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/diff_revisions.py baseline.docx revised.docx --ignore-cite-nums --out diff_report.md\n"
+            "  python scripts/diff_revisions.py baseline.md revised.md --json"
+        ),
+    )
     ap.add_argument("old_path", type=Path, help="Baseline draft (.docx / .md / .txt)")
     ap.add_argument("new_path", type=Path, help="Revised draft (.docx / .md / .txt)")
     ap.add_argument("--include-refs", action="store_true", help="Include reference section (skipped by default)")
@@ -969,28 +977,37 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if not args.old_path.is_file():
-        print(f"[ERROR] Baseline file not found: {args.old_path}", file=sys.stderr)
-        return 2
+        print(f"[diff_revisions] Baseline file not found: {args.old_path}", file=sys.stderr)
+        return 1
     if not args.new_path.is_file():
-        print(f"[ERROR] Revised file not found: {args.new_path}", file=sys.stderr)
-        return 2
+        print(f"[diff_revisions] Revised file not found: {args.new_path}", file=sys.stderr)
+        return 1
 
-    report = compare_files(
-        args.old_path,
-        args.new_path,
-        include_refs=args.include_refs,
-        ignore_cite_nums=args.ignore_cite_nums,
-        include_tables=not args.no_tables,
-        min_sim=args.min_sim,
-    )
+    try:
+        report = compare_files(
+            args.old_path,
+            args.new_path,
+            include_refs=args.include_refs,
+            ignore_cite_nums=args.ignore_cite_nums,
+            include_tables=not args.no_tables,
+            min_sim=args.min_sim,
+        )
+    except Exception as exc:
+        print(f"[diff_revisions] Failed to compare files: {exc}", file=sys.stderr)
+        return 1
+
     output = (
         json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         if args.json
         else render_markdown(report, max_items=args.max_items)
     )
     if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(output, encoding="utf-8")
+        try:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(output, encoding="utf-8")
+        except OSError as exc:
+            print(f"[diff_revisions] Failed to write output file {args.out}: {exc}", file=sys.stderr)
+            return 1
     else:
         sys.stdout.write(output)
     return 0

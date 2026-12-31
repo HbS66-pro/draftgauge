@@ -45,7 +45,7 @@ from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -240,7 +240,7 @@ def load_lexicon(lexicon_path: Path):
         return None
     obj = json.loads(lexicon_path.read_text(encoding="utf-8"))
     if not isinstance(obj, dict):
-        return None
+        raise ValueError("Lexicon JSON root must be an object")
     return obj
 
 
@@ -973,7 +973,15 @@ def format_markdown(result: dict, max_items: int = 20) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Read-only deterministic linter for Chinese academic drafts (.md/.txt/.docx).")
+    ap = argparse.ArgumentParser(
+        description="Read-only deterministic linter for Chinese academic drafts (.md/.txt/.docx).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/lint_draft.py draft.md --profile domain-profile.md --out lint_report.md\n"
+            "  python scripts/lint_draft.py manuscript.docx --lexicon domain_lexicon.json --json"
+        ),
+    )
     ap.add_argument("draft", help="Path to draft file (.md, .txt, or .docx)")
     ap.add_argument("--profile", default=None, help="Optional path to domain-profile.md for side-by-side reference")
     ap.add_argument("--lexicon", default=None, help="Optional path to domain_lexicon.json (auto-discovered next to --profile if present)")
@@ -1043,7 +1051,13 @@ def main():
     )
     output = json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_markdown(result, args.max_items)
     if args.out:
-        Path(args.out).write_text(output, encoding="utf-8")
+        try:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(output, encoding="utf-8")
+        except OSError as exc:
+            print(f"[lint_draft] Failed to write output file {args.out}: {exc}", file=sys.stderr)
+            return 1
     try:
         print(output)
     except BrokenPipeError:

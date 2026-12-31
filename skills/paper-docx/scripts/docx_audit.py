@@ -46,7 +46,7 @@ from lxml import etree
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -894,10 +894,19 @@ def collect_targets(target: str, glob_pat: str):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Read-only DOCX presentation & provenance auditor.")
+    ap = argparse.ArgumentParser(
+        description="Read-only DOCX presentation & provenance auditor.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/docx_audit.py manuscript.docx --out audit_report.txt\n"
+            "  python scripts/docx_audit.py manuscript.docx --only provenance --json\n"
+            "  python scripts/docx_audit.py ./manuscripts --glob \"*.docx\""
+        ),
+    )
     ap.add_argument("target", help="Path to a .docx file or a directory containing .docx files")
     ap.add_argument("--glob", default="*.docx", help="Glob filter when target is a directory")
-    ap.add_argument("--only", choices=("all", "format", "provenance"), default="all")
+    ap.add_argument("--only", choices=("all", "format", "provenance"), default="all", help="Audit scope (default: all)")
     ap.add_argument("--json", action="store_true", help="Output structured JSON report")
     ap.add_argument("--out", default=None, help="Optional output file path")
     args = ap.parse_args()
@@ -910,25 +919,35 @@ def main():
     all_json = []
     all_lines = []
     for path in files:
-        if not path.exists():
+        if not path.is_file():
             print(f"[docx_audit] File not found: {path}", file=sys.stderr)
             return 1
         rec = {"file": str(path)}
         all_lines.append("=" * 78)
         all_lines.append(f"DOCX AUDIT: {path}")
-        if args.only in ("all", "format"):
-            fmt_data, fmt_lines = audit_format(path)
-            rec["format"] = fmt_data
-            all_lines.extend(fmt_lines)
-        if args.only in ("all", "provenance"):
-            prov_data, prov_lines = audit_provenance(path)
-            rec["provenance"] = prov_data
-            all_lines.extend(prov_lines)
+        try:
+            if args.only in ("all", "format"):
+                fmt_data, fmt_lines = audit_format(path)
+                rec["format"] = fmt_data
+                all_lines.extend(fmt_lines)
+            if args.only in ("all", "provenance"):
+                prov_data, prov_lines = audit_provenance(path)
+                rec["provenance"] = prov_data
+                all_lines.extend(prov_lines)
+        except Exception as exc:
+            print(f"[docx_audit] Failed to audit {path}: {exc}", file=sys.stderr)
+            return 1
         all_json.append(rec)
 
     output = json.dumps(all_json if len(all_json) > 1 else all_json[0], ensure_ascii=False, indent=2) if args.json else "\n".join(all_lines)
     if args.out:
-        Path(args.out).write_text(output, encoding="utf-8")
+        try:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(output, encoding="utf-8")
+        except OSError as exc:
+            print(f"[docx_audit] Failed to write output file {args.out}: {exc}", file=sys.stderr)
+            return 1
     try:
         print(output)
         if args.out:

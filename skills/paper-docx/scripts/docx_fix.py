@@ -39,7 +39,7 @@ from lxml import etree
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -640,19 +640,28 @@ def refs_of(doc):
 
 
 def build_parser():
-    ap = argparse.ArgumentParser(description="Safe DOCX encoding, typography & factual provenance fixer.")
+    ap = argparse.ArgumentParser(
+        description="Safe DOCX encoding, typography & factual provenance fixer.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_enc --fix-encoding\n"
+            "  python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_fmt --preset p1 --fix-encoding --body --headings --yes\n"
+            "  python scripts/docx_fix.py manuscript.docx --backup-dir ./bak_prov --fix-provenance --author \"Author Name\" --yes"
+        ),
+    )
     ap.add_argument("docx", help="Target .docx path")
     ap.add_argument("--backup-dir", required=True, help="Mandatory directory to store pre-edit backup & log")
     ap.add_argument("--preset", choices=("p1", "p2"), default="p1", help="Typography preset (p1=journal, p2=thesis)")
-    ap.add_argument("--fix-encoding", action="store_true")
+    ap.add_argument("--fix-encoding", action="store_true", help="Convert Unicode super/subscripts to vertAlign and normalize homoglyphs")
     ap.add_argument("--fix-cjk-spacing", action="store_true", help="Remove manual spaces between CJK and digits/ASCII (preserves GB unit & thousands spaces)")
-    ap.add_argument("--body", action="store_true")
-    ap.add_argument("--headings", action="store_true")
-    ap.add_argument("--captions", action="store_true")
-    ap.add_argument("--table-text", action="store_true")
-    ap.add_argument("--refs", action="store_true")
+    ap.add_argument("--body", action="store_true", help="Normalize body paragraph fonts, size, indent, spacing, and alignment")
+    ap.add_argument("--headings", action="store_true", help="Normalize level-1 and level-2 heading typography")
+    ap.add_argument("--captions", action="store_true", help="Normalize figure/table caption typography")
+    ap.add_argument("--table-text", action="store_true", help="Normalize text fonts and size inside tables")
+    ap.add_argument("--refs", action="store_true", help="Normalize reference entry fonts and hanging indent")
     ap.add_argument("--ref-font-only", action="store_true", help="Only set font on references; keep size/line/indent")
-    ap.add_argument("--page-number", action="store_true")
+    ap.add_argument("--page-number", action="store_true", help="Insert centered PAGE field in footer of section 0")
     ap.add_argument("--fix-provenance", action="store_true", help="Truthful metadata/thumbnail cleanup")
     ap.add_argument("--author", default=None, help="Real author name for dc:creator (used with --fix-provenance)")
     ap.add_argument("--cn", default=None)
@@ -701,17 +710,26 @@ def main():
     cfg = resolve_cfg(a)
     dry = not a.yes
     src = Path(a.docx)
-    if not src.exists():
+    if not src.is_file():
         print(f"[docx_fix] File not found: {src}", file=sys.stderr)
         return 1
 
+    try:
+        doc = Document(str(src))
+    except Exception as exc:
+        print(f"[docx_fix] Failed to open {src} as a valid .docx file: {exc}", file=sys.stderr)
+        return 1
+
     bak = Path(a.backup_dir)
-    bak.mkdir(parents=True, exist_ok=True)
     backup_file = bak / src.name
-    backup_file.write_bytes(src.read_bytes())
+    try:
+        bak.mkdir(parents=True, exist_ok=True)
+        backup_file.write_bytes(src.read_bytes())
+    except OSError as exc:
+        print(f"[docx_fix] Failed to prepare backup in {bak}: {exc}", file=sys.stderr)
+        return 1
 
     log = [f"目标：{src}", f"预设：{a.preset}", f"模式：{'dry-run（未写盘，加 --yes 生效）' if dry else '写入模式'}"]
-    doc = Document(str(src))
     before_text = [p.text for p in doc.paragraphs] + [
         c.text for t in doc.tables for row in t.rows for c in row.cells
     ]
@@ -857,12 +875,20 @@ def main():
     diff = [(i, x, y) for i, (x, y) in enumerate(zip(before_text, after_text)) if x != y]
 
     if did_doc_edit and not dry:
-        doc.save(str(src))
-        n_part, n_el = normalize_order(src)
+        try:
+            doc.save(str(src))
+            n_part, n_el = normalize_order(src)
+        except (OSError, zipfile.BadZipFile, etree.XMLSyntaxError) as exc:
+            print(f"[docx_fix] Failed to save {src}: {exc}", file=sys.stderr)
+            return 1
         log.append(f"【元素顺序】ECMA-376 sequence 重排 {n_el} 处（{n_part} 个部件）")
 
     if a.fix_provenance:
-        prov_done = fix_provenance_zip(src, a.author, dry)
+        try:
+            prov_done = fix_provenance_zip(src, a.author, dry)
+        except (OSError, zipfile.BadZipFile) as exc:
+            print(f"[docx_fix] Failed to clean provenance in {src}: {exc}", file=sys.stderr)
+            return 1
         log.append("【容器安全清理】" + ("（dry-run）" if dry else ""))
         if prov_done:
             for item in prov_done:
@@ -896,7 +922,11 @@ def main():
 
     log.append(f"\n备份位置：{backup_file}")
     txt = "\n".join(log)
-    (bak / "fix_log.txt").write_text(txt, encoding="utf-8")
+    try:
+        (bak / "fix_log.txt").write_text(txt, encoding="utf-8")
+    except OSError as exc:
+        print(f"[docx_fix] Failed to write log in {bak}: {exc}", file=sys.stderr)
+        return 1
     print(txt)
     if (not struct_ok) or xml_bad:
         return 2

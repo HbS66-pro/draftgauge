@@ -33,7 +33,7 @@ from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -579,8 +579,27 @@ def format_markdown(root: Path, s: dict) -> str:
     return "\n".join(lines)
 
 
+def _write_out_file(out_arg: str, text: str, label: str) -> bool:
+    try:
+        out_path = Path(out_arg)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+        return True
+    except OSError as exc:
+        print(f"[{label}] Failed to write output file {out_arg}: {exc}", file=sys.stderr)
+        return False
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Batch quantitative convention analyzer for a local PDF corpus.")
+    ap = argparse.ArgumentParser(
+        description="Batch quantitative convention analyzer for a local PDF corpus.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/corpus_stats.py --file-list candidates.json --out corpus_stats.md --lexicon-out domain_lexicon.json\n"
+            "  python scripts/corpus_stats.py ./papers --exclude-pattern \"草稿|draft\" --json"
+        ),
+    )
     ap.add_argument("directory", nargs="?", default=None, help="Directory containing domain reference PDFs")
     ap.add_argument("--file-list", default=None, help="Path to a .json (from discover_pdfs.py --json) or newline-separated .txt of PDF paths")
     ap.add_argument("--exclude-pattern", default=None, help="Regex to exclude paths (e.g. your own drafts)")
@@ -606,24 +625,48 @@ def main():
         )
         return 1
 
-    excl_re = re.compile(args.exclude_pattern, re.I) if args.exclude_pattern else None
+    try:
+        excl_re = re.compile(args.exclude_pattern, re.I) if args.exclude_pattern else None
+    except re.error as exc:
+        print(f"[corpus_stats] Invalid --exclude-pattern regex {args.exclude_pattern!r}: {exc}", file=sys.stderr)
+        return 1
     if args.file_list:
         fl = Path(args.file_list)
-        if not fl.exists():
+        if not fl.is_file():
             print(f"[corpus_stats] File list not found: {fl}", file=sys.stderr)
             return 1
-        raw_text = fl.read_text(encoding="utf-8")
-        if fl.suffix.lower() == ".json":
-            obj = json.loads(raw_text)
-            raw_paths = obj.get("valid_paths") or [x["path"] for x in obj.get("recommended_sample", [])]
-        else:
-            raw_paths = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        try:
+            raw_text = fl.read_text(encoding="utf-8")
+            if fl.suffix.lower() == ".json":
+                obj = json.loads(raw_text)
+                if not isinstance(obj, dict):
+                    raise ValueError("JSON file list must be an object with 'valid_paths' or 'recommended_sample'")
+                if "valid_paths" in obj and obj["valid_paths"] is not None:
+                    if not isinstance(obj["valid_paths"], list) or not all(isinstance(x, str) for x in obj["valid_paths"]):
+                        raise ValueError("'valid_paths' must be a list of path strings")
+                    raw_paths = obj["valid_paths"]
+                elif "recommended_sample" in obj and obj["recommended_sample"] is not None:
+                    if not isinstance(obj["recommended_sample"], list):
+                        raise ValueError("'recommended_sample' must be a list of objects containing 'path'")
+                    raw_paths = [x["path"] for x in obj["recommended_sample"]]
+                else:
+                    raise ValueError("JSON file list must contain 'valid_paths' or 'recommended_sample'")
+                if not all(isinstance(x, str) for x in raw_paths):
+                    raise ValueError("All PDF paths in file list must be strings")
+            else:
+                raw_paths = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
+            print(f"[corpus_stats] Invalid --file-list {fl}: {exc}", file=sys.stderr)
+            return 1
         pdfs = [Path(x) for x in raw_paths if Path(x).is_file() and not (excl_re and excl_re.search(x))]
         root = Path(fl.stem)
     else:
         root = Path(args.directory)
         if not root.exists():
             print(f"[corpus_stats] Path not found: {root}", file=sys.stderr)
+            return 1
+        if not root.is_dir():
+            print(f"[corpus_stats] Path is not a directory: {root}", file=sys.stderr)
             return 1
         pdfs = [p for p in sorted(root.rglob("*.pdf")) if not (excl_re and excl_re.search(str(p)))]
     if len(pdfs) > args.max_files:
@@ -660,13 +703,12 @@ def main():
             "low_df_terms": lexicon_data["low_df_terms"],
             "collocations_df": lexicon_data["collocations_df"],
         }
-        lex_path = Path(args.lexicon_out)
-        lex_path.parent.mkdir(parents=True, exist_ok=True)
-        lex_path.write_text(json.dumps(lex_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not _write_out_file(args.lexicon_out, json.dumps(lex_payload, ensure_ascii=False, indent=2), "corpus_stats"):
+            return 1
 
     output = json.dumps(stats, ensure_ascii=False, indent=2) if args.json else format_markdown(root, stats)
-    if args.out:
-        Path(args.out).write_text(output, encoding="utf-8")
+    if args.out and not _write_out_file(args.out, output, "corpus_stats"):
+        return 1
     print(output)
     return 0
 

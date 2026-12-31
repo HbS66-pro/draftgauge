@@ -30,7 +30,7 @@ from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 SKIP_DIRS = {
@@ -358,40 +358,62 @@ def resolve_zotero_collection_pdfs(zotero_dir: Path, collection_name: str):
     try:
         shutil.copy2(db, tmp_db)
         conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True)
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT DISTINCT i_att.key, ia.path
-            FROM collections c
-            JOIN collectionItems ci ON c.collectionID = ci.collectionID
-            JOIN itemAttachments ia
-              ON (ci.itemID = ia.parentItemID OR ci.itemID = ia.itemID)
-             AND ia.contentType = 'application/pdf'
-            JOIN items i_att ON i_att.itemID = ia.itemID
-            WHERE c.collectionName = ?
-            """,
-            (collection_name,),
-        )
-        for key, raw_path in cur.fetchall():
-            if not raw_path:
-                continue
-            if raw_path.startswith("storage:"):
-                fname = raw_path[len("storage:") :]
-                cand = storage / key / fname
-                if cand.is_file():
-                    paths.append(cand)
-            else:
-                cand = Path(raw_path)
-                if cand.is_file():
-                    paths.append(cand)
-        conn.close()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT DISTINCT i_att.key, ia.path
+                FROM collections c
+                JOIN collectionItems ci ON c.collectionID = ci.collectionID
+                JOIN itemAttachments ia
+                  ON (ci.itemID = ia.parentItemID OR ci.itemID = ia.itemID)
+                 AND ia.contentType = 'application/pdf'
+                JOIN items i_att ON i_att.itemID = ia.itemID
+                WHERE c.collectionName = ?
+                """,
+                (collection_name,),
+            )
+            for key, raw_path in cur.fetchall():
+                if not raw_path:
+                    continue
+                if raw_path.startswith("storage:"):
+                    fname = raw_path[len("storage:") :]
+                    cand = storage / key / fname
+                    if cand.is_file():
+                        paths.append(cand)
+                else:
+                    cand = Path(raw_path)
+                    if cand.is_file():
+                        paths.append(cand)
+        finally:
+            conn.close()
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     return sorted(set(paths))
 
 
+def _write_out_file(out_arg: str, text: str, label: str) -> bool:
+    try:
+        out_path = Path(out_arg)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+        return True
+    except OSError as exc:
+        print(f"[{label}] Failed to write output file {out_arg}: {exc}", file=sys.stderr)
+        return False
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Discover local reference PDFs and propose a cross-author sample.")
+    ap = argparse.ArgumentParser(
+        description="Discover local reference PDFs and propose a cross-author sample.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python scripts/discover_pdfs.py --auto\n"
+            "  python scripts/discover_pdfs.py ./papers --select 10 --exclude-pattern \"草稿|draft\"\n"
+            "  python scripts/discover_pdfs.py ./papers --json --out candidates.json"
+        ),
+    )
     ap.add_argument("directory", nargs="?", default=None, help="Directory of reference PDFs to inspect")
     ap.add_argument("--auto", action="store_true", help="Auto-discover PDF folders & reference managers")
     ap.add_argument("--zotero-collection", default=None, help="Read-only inspect a named Zotero collection")
@@ -443,14 +465,18 @@ def main():
                 "  3. 注意：若目录里混有你自己的旧稿 PDF，请加 --exclude-pattern \"草稿|初稿\" 排除。"
             )
             text = "\n".join(lines)
-        if args.out:
-            Path(args.out).write_text(text, encoding="utf-8")
+        if args.out and not _write_out_file(args.out, text, "discover_pdfs"):
+            return 1
         print(text)
         return 0
 
     if args.zotero_collection:
         zdir = Path(args.zotero_dir) if args.zotero_dir else (Path.home() / "Zotero")
-        all_pdfs = resolve_zotero_collection_pdfs(zdir, args.zotero_collection)
+        try:
+            all_pdfs = resolve_zotero_collection_pdfs(zdir, args.zotero_collection)
+        except (sqlite3.Error, OSError) as exc:
+            print(f"[discover_pdfs] Failed to read Zotero database under {zdir}: {exc}", file=sys.stderr)
+            return 1
         if not all_pdfs:
             print(f"[discover_pdfs] No PDFs found in Zotero collection {args.zotero_collection!r} under {zdir}", file=sys.stderr)
             return 1
@@ -459,6 +485,9 @@ def main():
         root = Path(args.directory)
         if not root.exists():
             print(f"[discover_pdfs] Path not found: {root}", file=sys.stderr)
+            return 1
+        if not root.is_dir():
+            print(f"[discover_pdfs] Path is not a directory: {root}", file=sys.stderr)
             return 1
         all_pdfs = sorted(root.rglob("*.pdf"))
 
@@ -471,7 +500,11 @@ def main():
         )
         return 1
 
-    excl_re = re.compile(args.exclude_pattern, re.I) if args.exclude_pattern else None
+    try:
+        excl_re = re.compile(args.exclude_pattern, re.I) if args.exclude_pattern else None
+    except re.error as exc:
+        print(f"[discover_pdfs] Invalid --exclude-pattern regex {args.exclude_pattern!r}: {exc}", file=sys.stderr)
+        return 1
     total_found = len(all_pdfs)
     if total_found > args.max_scan:
         all_pdfs = all_pdfs[: args.max_scan]
@@ -544,8 +577,8 @@ def main():
             )
         text = "\n".join(lines)
 
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+    if args.out and not _write_out_file(args.out, text, "discover_pdfs"):
+        return 1
     print(text)
     return 0
 
