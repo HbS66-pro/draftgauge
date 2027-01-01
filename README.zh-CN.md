@@ -130,12 +130,8 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - **中西文空格清理边界**：`--fix-cjk-spacing` 仅删除汉字与数字、西文、希腊符号间的多余手动单空格，保留国标单位空格（如 `530 kW`）、千位空格（如 `6 357`）、标题与题注编号、参考文献及英文段落。
 - **ECMA-376 顺序重排**：每次写盘后，`docx_fix.py` 会按 ECMA-376 Part 1 顺序稳定重排全部 XML 部件中的 `w:pPr` 与 `w:rPr` 子元素。
 - **自动化接口与退出码**：`discover_pdfs.py`、`corpus_stats.py`、`lint_draft.py`、`diff_revisions.py`、`docx_audit.py` 均支持 `--json` 与 `--out`。退出码约定为：`0` 成功、`1` 输入/依赖/读写错误、`2` 参数解析错误（如缺少必填 `--backup-dir` 或非法 `--preset`）或 `docx_fix.py` 写后校验异常（请用 `--backup-dir` 内备份回滚）。
-
-### 常见疑问
-
-- **`docx_fix.py` 会不会直接覆盖原稿？** 默认不会。脚本默认处于 dry-run 预演模式，且强制要求传入 `--backup-dir` 先保存原始副本；只有显式加 `--yes` 才会写盘。
-- **还没攒够 10 篇参考 PDF 能不能先用？** 可以。`docx_audit.py`、`docx_fix.py`、`diff_revisions.py` 和 `lint_draft.py` 基础规则无需 PDF 即可运行；低频验词需语料满 20 篇中文文献才启用。
-- **脚本会不会联网或上传论文？** 不会。全部 6 个脚本均在本地运行，不调用外部接口。
+- **零文献也能先用**：`docx_audit.py`、`docx_fix.py`、`diff_revisions.py` 和 `lint_draft.py` 基础规则无需参考 PDF；低频验词需语料满 20 篇中文文献后启用。
+- **全程本地离线**：全部 6 个脚本均在本地运行，不上传论文，也不调用外部接口。
 
 ### 常见报错
 
@@ -158,12 +154,12 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 
 基于确定性合成样本运行（`--repeats 5`，Windows / AMD64 / 20 核 / Python 3.13.9）。完整指标与范围边界见 [benchmarks/REPORT.md](benchmarks/REPORT.md)。
 
-| 轨道 | 核心结果 | 耗时（中位数 / P95） |
+| 评测项 | 核心结果 | 耗时（中位数 / P95） |
 |---|---|---|
-| `paper-docx`（体检 → 修复 → 复检） | 自动修复闭环 **9/9 (100.0%)**；保护项误改 **0/12 (0.0%)**；`X` 级阻断检出 **4/4** | 995.16 ms / 1085.09 ms |
-| `paper-language`（`lint_draft --json` + 合成词表） | 检出率 **23/23 (100.0%)**；豁免误报 **0/18 (0.0%)** | 123.68 ms / 154.37 ms |
-| `diff_revisions --json --ignore-cite-nums` | 场景校验 **6/6 (100.0%)**（含 DOCX 噪声过滤） | 103.32 ms / 129.06 ms |
-| 负向边界拦截 | **12/12 (100.0%)** 非零退出、无 `Traceback`、原文件 SHA-256 未变 | — |
+| `paper-docx` 闭环 | 修复 **9/9 (100%)**，保护项误改 **0/12 (0%)**，`X` 级阻断 **4/4** | 995.16 / 1085.09 ms |
+| `paper-language` 规则检查 | 检出 **23/23 (100%)**，豁免误报 **0/18 (0%)** | 123.68 / 154.37 ms |
+| `diff_revisions --json` | 场景校验 **6/6 (100%)**，过滤 DOCX 噪声 | 103.32 / 129.06 ms |
+| 负向边界拦截 | **12/12 (100%)** 非零退出、无 `Traceback`、SHA-256 未变 | — |
 
 复现命令：
 

@@ -131,12 +131,8 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - **CJK spacing cleanup**: `--fix-cjk-spacing` removes single manual spaces between CJK characters and digits, ASCII letters, or Greek symbols. It preserves GB unit spaces (`530 kW`), thousands spaces (`6 357`), heading/caption numbering, references, and English paragraphs.
 - **ECMA-376 ordering**: After saving, `docx_fix.py` stably reorders children of every `w:pPr` and `w:rPr` across XML parts to match ECMA-376 Part 1 sequences.
 - **CLI interface & exit codes**: Five read-only scripts support `--json` and `--out` (`discover_pdfs.py`, `corpus_stats.py`, `lint_draft.py`, `diff_revisions.py`, `docx_audit.py`). Exit code `0` means success. Exit code `1` means input, dependency, or I/O error. Exit code `2` means an `argparse` usage error or a `docx_fix.py` check failure. Restore from `--backup-dir` after a write check failure.
-
-### Common Questions
-
-- **Will `docx_fix.py` overwrite my original file?** No, not unless you pass `--yes`. It defaults to dry-run and requires `--backup-dir` to save a byte-for-byte backup first.
-- **Can I use `draftgauge` before collecting 10 reference PDFs?** Yes. `docx_audit.py`, `docx_fix.py`, `diff_revisions.py`, and basic `lint_draft.py` rules run with zero PDFs. Low-DF lexicon checks stay off until a corpus reaches 20 Chinese papers.
-- **Does any script upload manuscripts or call remote APIs?** No. All six scripts run locally on your machine with read-only defaults.
+- **No corpus required to start**: `docx_audit.py`, `docx_fix.py`, `diff_revisions.py`, and basic `lint_draft.py` rules run with zero PDFs. Low-DF lexicon checks activate once a corpus reaches 20 Chinese papers.
+- **Local and offline**: All six scripts run locally on your machine without uploading manuscripts or calling remote APIs.
 
 ### Common Errors
 
@@ -159,12 +155,12 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 
 Deterministic synthetic runs (`--repeats 5`, Windows / AMD64 / 20 CPUs / Python 3.13.9). Full breakdown and scope limits are in [benchmarks/REPORT.md](benchmarks/REPORT.md).
 
-| Track | Key Result | Latency (Median / P95) |
+| Item | Key Result | Latency (Median / P95) |
 |---|---|---|
-| `paper-docx` (`docx_audit` → `docx_fix --yes` → re-audit) | Auto-fix closure **9/9 (100.0%)**; protected false-mod **0/12 (0.0%)**; `X` blockers detected **4/4** | 995.16 ms / 1085.09 ms roundtrip |
-| `paper-language` (`lint_draft --json` + synthetic lexicon) | Recall **23/23 (100.0%)**; exemption false positives **0/18 (0.0%)** | 123.68 ms / 154.37 ms |
-| `diff_revisions --json --ignore-cite-nums` | Scenario checks **6/6 (100.0%)** (incl. DOCX noise filtering) | 103.32 ms / 129.06 ms |
-| Negative boundaries | **12/12 (100.0%)** non-zero exit, zero `Traceback`, unchanged SHA-256 | — |
+| `paper-docx` roundtrip | Closure **9/9 (100%)**, protected false-mod **0/12 (0%)**, `X` blockers **4/4** | 995.16 / 1085.09 ms |
+| `paper-language` lint | Recall **23/23 (100%)**, exemption FP **0/18 (0%)** | 123.68 / 154.37 ms |
+| `diff_revisions --json` | Scenario checks **6/6 (100%)**, DOCX noise filtered | 103.32 / 129.06 ms |
+| Negative boundaries | **12/12 (100%)** non-zero exit, no `Traceback`, SHA-256 intact | — |
 
 Reproduce locally:
 
