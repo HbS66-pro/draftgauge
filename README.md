@@ -39,6 +39,19 @@ pip install jieba
 
 For agents that read `SKILL.md`, copy or symlink `skills/paper-language/` or `skills/paper-docx/` into the agent's skills folder.
 
+### Quick Demo (No Real Manuscript Needed)
+
+Generate synthetic `demo_paper.docx` and `demo_draft.md`, then run audit, fix, re-audit, and lint:
+
+```bash
+python examples/make_demo_files.py --out-dir ./demo_out
+python scripts/docx_audit.py ./demo_out/demo_paper.docx
+python scripts/docx_fix.py ./demo_out/demo_paper.docx --backup-dir ./demo_out/bak \
+    --preset p1 --fix-encoding --fix-cjk-spacing --fix-provenance --author "Demo Author" --yes
+python scripts/docx_audit.py ./demo_out/demo_paper.docx
+python scripts/lint_draft.py ./demo_out/demo_draft.md
+```
+
 ### Workflow 1: Build a discipline baseline from local PDFs
 
 ```bash
@@ -119,6 +132,12 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - **ECMA-376 ordering**: After saving, `docx_fix.py` stably reorders children of every `w:pPr` and `w:rPr` across XML parts to match ECMA-376 Part 1 sequences.
 - **CLI interface & exit codes**: Five read-only scripts support `--json` and `--out` (`discover_pdfs.py`, `corpus_stats.py`, `lint_draft.py`, `diff_revisions.py`, `docx_audit.py`). Exit code `0` means success. Exit code `1` means input, dependency, or I/O error. Exit code `2` means an `argparse` usage error or a `docx_fix.py` check failure. Restore from `--backup-dir` after a write check failure.
 
+### Common Questions
+
+- **Will `docx_fix.py` overwrite my original file?** No, not unless you pass `--yes`. It defaults to dry-run and requires `--backup-dir` to save a byte-for-byte backup first.
+- **Can I use `draftgauge` before collecting 10 reference PDFs?** Yes. `docx_audit.py`, `docx_fix.py`, `diff_revisions.py`, and basic `lint_draft.py` rules run with zero PDFs. Low-DF lexicon checks stay off until a corpus reaches 20 Chinese papers.
+- **Does any script upload manuscripts or call remote APIs?** No. All six scripts run locally on your machine with read-only defaults.
+
 ### Common Errors
 
 - **`Neither PyMuPDF (fitz) nor pypdf is installed`**: Install one backend via `pip install PyMuPDF` or `pip install pypdf`.
@@ -133,6 +152,27 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - No AI-probability scores or "lower AI rate" promises.
 - No provenance forgery. `docx_fix.py` never fabricates `w:rsid`, `TotalTime`, timestamps, or `Application` strings. Cleanup only removes generator tags and thumbnails.
 - No ungrounded drafting and no bundled copyrighted PDFs.
+
+---
+
+## Benchmark
+
+Deterministic synthetic runs (`--repeats 5`, Windows / AMD64 / 20 CPUs / Python 3.13.9). Full breakdown and scope limits are in [benchmarks/REPORT.md](benchmarks/REPORT.md).
+
+| Track | Key Result | Latency (Median / P95) |
+|---|---|---|
+| `paper-docx` (`docx_audit` → `docx_fix --yes` → re-audit) | Auto-fix closure **9/9 (100.0%)**; protected false-mod **0/12 (0.0%)**; `X` blockers detected **4/4** | 995.16 ms / 1085.09 ms roundtrip |
+| `paper-language` (`lint_draft --json` + synthetic lexicon) | Recall **23/23 (100.0%)**; exemption false positives **0/18 (0.0%)** | 123.68 ms / 154.37 ms |
+| `diff_revisions --json --ignore-cite-nums` | Scenario checks **6/6 (100.0%)** (incl. DOCX noise filtering) | 103.32 ms / 129.06 ms |
+| Negative boundaries | **12/12 (100.0%)** non-zero exit, zero `Traceback`, unchanged SHA-256 | — |
+
+Reproduce locally:
+
+```bash
+python benchmarks/run_bench.py
+```
+
+Invalid UTF-8 `.md` files are decoded with `errors='replace'` (exit `0`, no `Traceback`, unchanged file). Invalid UTF-8 `--lexicon` JSON exits `1`.
 
 ---
 

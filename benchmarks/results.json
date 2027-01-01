@@ -1,0 +1,328 @@
+{
+  "schema_version": "1.0",
+  "repo": "draftgauge",
+  "repeats": 5,
+  "all_passed": true,
+  "env": {
+    "os": "Windows",
+    "arch": "AMD64",
+    "cpu_count": 20,
+    "python_version": "3.13.9"
+  },
+  "scripts_tested": [
+    "scripts/docx_audit.py",
+    "scripts/docx_fix.py",
+    "scripts/lint_draft.py",
+    "scripts/diff_revisions.py"
+  ],
+  "track1_paper_docx": {
+    "passed": true,
+    "autofix_targets_total": 9,
+    "autofix_detected": 9,
+    "autofix_closed": 9,
+    "autofix_closure_rate": 1.0,
+    "autofix_details": [
+      {
+        "name": "unicode_superscripts",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "unicode_subscripts",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "invisible_chars",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "body_homoglyphs",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "cjk_manual_spacing",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "schema_disorder",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "generator_description",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "empty_creator",
+        "detected_pre": true,
+        "closed_post": true
+      },
+      {
+        "name": "template_thumbnail",
+        "detected_pre": true,
+        "closed_post": true
+      }
+    ],
+    "readonly_blockers_total": 4,
+    "readonly_blockers_detected": 4,
+    "readonly_blockers_preserved_for_review": 4,
+    "protected_items_total": 12,
+    "protected_items_modified": 0,
+    "protected_false_mod_rate": 0.0,
+    "protected_details": [
+      {
+        "name": "backup_sha256_matches_original",
+        "intact": true
+      },
+      {
+        "name": "zotero_field_count_preserved",
+        "intact": true
+      },
+      {
+        "name": "zotero_instrtext_exact",
+        "intact": true
+      },
+      {
+        "name": "structural_tab_preserved",
+        "intact": true
+      },
+      {
+        "name": "gb_unit_space_530_kw",
+        "intact": true
+      },
+      {
+        "name": "gb_unit_space_25_mm",
+        "intact": true
+      },
+      {
+        "name": "gb_unit_space_43_d",
+        "intact": true
+      },
+      {
+        "name": "thousands_sep_6_357",
+        "intact": true
+      },
+      {
+        "name": "thousands_sep_5_460",
+        "intact": true
+      },
+      {
+        "name": "reference_diacritics_intact",
+        "intact": true
+      },
+      {
+        "name": "plain_text_formula_not_rewritten",
+        "intact": true
+      },
+      {
+        "name": "post_fix_xml_parse_ok",
+        "intact": true
+      }
+    ],
+    "latency": {
+      "audit_pre": {
+        "repeats": 5,
+        "median_ms": 303.5,
+        "p95_ms": 315.82,
+        "min_ms": 283.02,
+        "max_ms": 315.82
+      },
+      "docx_fix": {
+        "repeats": 5,
+        "median_ms": 394.82,
+        "p95_ms": 474.97,
+        "min_ms": 392.43,
+        "max_ms": 474.97
+      },
+      "audit_post": {
+        "repeats": 5,
+        "median_ms": 278.0,
+        "p95_ms": 329.06,
+        "min_ms": 269.37,
+        "max_ms": 329.06
+      },
+      "full_roundtrip": {
+        "repeats": 5,
+        "median_ms": 995.16,
+        "p95_ms": 1085.09,
+        "min_ms": 947.2,
+        "max_ms": 1085.09
+      }
+    }
+  },
+  "track2_paper_language": {
+    "passed": true,
+    "lint_draft": {
+      "lexicon_status": "active",
+      "planted_defects_total": 23,
+      "defects_detected": 23,
+      "recall": 1.0,
+      "missed": [],
+      "exemptions_total": 18,
+      "exemption_false_positives": 0,
+      "false_positive_rate": 0.0,
+      "false_positive_details": [],
+      "latency": {
+        "repeats": 5,
+        "median_ms": 123.68,
+        "p95_ms": 154.37,
+        "min_ms": 112.63,
+        "max_ms": 154.37
+      }
+    },
+    "diff_revisions": {
+      "checks_total": 6,
+      "checks_passed": 6,
+      "accuracy": 1.0,
+      "details": [
+        {
+          "name": "pure_cite_renumber_ignored",
+          "passed": true
+        },
+        {
+          "name": "refs_section_skipped",
+          "passed": true
+        },
+        {
+          "name": "wording_edit_detected",
+          "passed": true
+        },
+        {
+          "name": "sentence_split_detected",
+          "passed": true
+        },
+        {
+          "name": "table_cell_edit_detected",
+          "passed": true
+        },
+        {
+          "name": "docx_noise_filtered_to_zero",
+          "passed": true
+        }
+      ],
+      "latency": {
+        "repeats": 5,
+        "median_ms": 103.32,
+        "p95_ms": 129.06,
+        "min_ms": 98.66,
+        "max_ms": 129.06
+      }
+    }
+  },
+  "negative_boundaries": {
+    "passed": true,
+    "cases_total": 12,
+    "cases_passed": 12,
+    "pass_rate": 1.0,
+    "cases": [
+      {
+        "name": "docx_audit_missing_file",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_audit_empty_docx",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_audit_corrupt_docx",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_audit_invalid_flag",
+        "returncode": 2,
+        "expected_rc": 2,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_fix_missing_backup_dir",
+        "returncode": 2,
+        "expected_rc": 2,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_fix_invalid_preset",
+        "returncode": 2,
+        "expected_rc": 2,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "docx_fix_corrupt_docx",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "lint_draft_missing_file",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "lint_draft_unsupported_ext",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "lint_draft_invalid_utf8_lexicon",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "lint_draft_invalid_flag",
+        "returncode": 2,
+        "expected_rc": 2,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      },
+      {
+        "name": "diff_revisions_missing_file",
+        "returncode": 1,
+        "expected_rc": 1,
+        "no_traceback": true,
+        "sha256_unchanged": true,
+        "passed": true
+      }
+    ],
+    "tolerant_decode_observations": {
+      "lint_draft_invalid_utf8_md_rc": 0,
+      "diff_revisions_invalid_utf8_md_rc": 0,
+      "no_traceback": true,
+      "sha256_unchanged": true,
+      "note": "Text readers use encoding='utf-8', errors='replace', so invalid UTF-8 .md exits 0 with replacement chars."
+    }
+  }
+}

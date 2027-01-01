@@ -38,6 +38,19 @@ pip install jieba
 
 如需作为 Agent Skill 使用（适用于读取 `SKILL.md` 的 Agent），将 `skills/paper-language/` 或 `skills/paper-docx/` 复制或链接到对应 Agent 的 skills 目录即可。
 
+### 快速试跑（无需真实稿件）
+
+生成合成的 `demo_paper.docx` 和 `demo_draft.md`，依次跑通体检、修复、复检和文本检查：
+
+```bash
+python examples/make_demo_files.py --out-dir ./demo_out
+python scripts/docx_audit.py ./demo_out/demo_paper.docx
+python scripts/docx_fix.py ./demo_out/demo_paper.docx --backup-dir ./demo_out/bak \
+    --preset p1 --fix-encoding --fix-cjk-spacing --fix-provenance --author "Demo Author" --yes
+python scripts/docx_audit.py ./demo_out/demo_paper.docx
+python scripts/lint_draft.py ./demo_out/demo_draft.md
+```
+
 ### 流程一：从本地参考 PDF 建立学科语言基线
 
 ```bash
@@ -118,6 +131,12 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - **ECMA-376 顺序重排**：每次写盘后，`docx_fix.py` 会按 ECMA-376 Part 1 顺序稳定重排全部 XML 部件中的 `w:pPr` 与 `w:rPr` 子元素。
 - **自动化接口与退出码**：`discover_pdfs.py`、`corpus_stats.py`、`lint_draft.py`、`diff_revisions.py`、`docx_audit.py` 均支持 `--json` 与 `--out`。退出码约定为：`0` 成功、`1` 输入/依赖/读写错误、`2` 参数解析错误（如缺少必填 `--backup-dir` 或非法 `--preset`）或 `docx_fix.py` 写后校验异常（请用 `--backup-dir` 内备份回滚）。
 
+### 常见疑问
+
+- **`docx_fix.py` 会不会直接覆盖原稿？** 默认不会。脚本默认处于 dry-run 预演模式，且强制要求传入 `--backup-dir` 先保存原始副本；只有显式加 `--yes` 才会写盘。
+- **还没攒够 10 篇参考 PDF 能不能先用？** 可以。`docx_audit.py`、`docx_fix.py`、`diff_revisions.py` 和 `lint_draft.py` 基础规则无需 PDF 即可运行；低频验词需语料满 20 篇中文文献才启用。
+- **脚本会不会联网或上传论文？** 不会。全部 6 个脚本均在本地运行，不调用外部接口。
+
 ### 常见报错
 
 - **`Neither PyMuPDF (fitz) nor pypdf is installed`**：安装任意一个 PDF 解析库即可，`pip install PyMuPDF` 或 `pip install pypdf`。
@@ -132,6 +151,27 @@ python scripts/diff_revisions.py baseline.md revised.md --json
 - 不做 AI 概率打分，不承诺“把 AI 率降到 X%”。
 - 不伪造文件来源。`docx_fix.py` 不提供伪造 `w:rsid`、回填 `TotalTime`、篡改时间戳或冒充 Word `Application` 的选项。容器清理只做符合事实的修正并移除模板缩略图。
 - 不做无材料代写，仓库也不打包任何受版权保护的文献 PDF。
+
+---
+
+## 实测基准
+
+基于确定性合成样本运行（`--repeats 5`，Windows / AMD64 / 20 核 / Python 3.13.9）。完整指标与范围边界见 [benchmarks/REPORT.md](benchmarks/REPORT.md)。
+
+| 轨道 | 核心结果 | 耗时（中位数 / P95） |
+|---|---|---|
+| `paper-docx`（体检 → 修复 → 复检） | 自动修复闭环 **9/9 (100.0%)**；保护项误改 **0/12 (0.0%)**；`X` 级阻断检出 **4/4** | 995.16 ms / 1085.09 ms |
+| `paper-language`（`lint_draft --json` + 合成词表） | 检出率 **23/23 (100.0%)**；豁免误报 **0/18 (0.0%)** | 123.68 ms / 154.37 ms |
+| `diff_revisions --json --ignore-cite-nums` | 场景校验 **6/6 (100.0%)**（含 DOCX 噪声过滤） | 103.32 ms / 129.06 ms |
+| 负向边界拦截 | **12/12 (100.0%)** 非零退出、无 `Traceback`、原文件 SHA-256 未变 | — |
+
+复现命令：
+
+```bash
+python benchmarks/run_bench.py
+```
+
+非法 UTF-8 的 `.md` 文本采用容错替换（`errors='replace'`，退出码 `0`、无 `Traceback`、原文件未变）；非法 UTF-8 的 `--lexicon` JSON 返回退出码 `1`。
 
 ---
 
